@@ -11,9 +11,11 @@ interface Plan {
   skipped: string[]
 }
 
+export type CleanupKind = 'clean' | 'delete'
 const planKey = 'cleanPreview'
 let running = '',
   stopping = false
+let taskKind: CleanupKind = 'clean'
 let progress: { message: string; current?: number; total?: number } = { message: '' }
 
 export function cleaning() {
@@ -21,17 +23,18 @@ export function cleaning() {
 }
 
 export function cleanProgress(uid: string) {
-  return running === uid ? { busy: true, ...progress } : { busy: false, message: '' }
+  return running === uid ? { busy: true, kind: taskKind, ...progress } : { busy: false, message: '' }
 }
 
 function report(uid: string, message: string, current?: number, total?: number) {
   progress = { message, current, total }
-  void chrome.runtime.sendMessage({ type: 'cleanupProgress', uid, ...cleanProgress(uid) }).catch(() => {})
+  const event = { type: 'cleanupProgress', uid, kind: taskKind, busy: running === uid, ...progress }
+  void chrome.runtime.sendMessage(event).catch(() => {})
 }
 
-export async function cancelClean(uid: string) {
-  if (running === uid) stopping = true
-  await chrome.storage.session.remove(planKey)
+export async function cancelClean(uid: string, kind: CleanupKind = running === uid ? taskKind : 'clean') {
+  if (running === uid && kind === taskKind) stopping = true
+  if (kind === 'clean') await chrome.storage.session.remove(planKey)
   return { ok: true }
 }
 
@@ -291,6 +294,7 @@ export async function runClean(
 ) {
   check(!running, '已有清理任务在运行')
   running = uid
+  taskKind = typeof action === 'object' ? 'delete' : 'clean'
   stopping = false
   report(uid, '正在核对 B 站账号和收藏夹')
   try {

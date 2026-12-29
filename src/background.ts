@@ -1,5 +1,5 @@
 import { check, currentUser, folderList, scan, type SyncMode } from './bili.ts'
-import { cancelClean, cleaning, cleanProgress, runClean } from './cleanup.ts'
+import { cancelClean, cleaning, cleanProgress, runClean, type CleanupKind } from './cleanup.ts'
 import { get, put, loadMetadata, loadSnapshot, saveSnapshot, saveSync, saveMerged } from './db.ts'
 import { settings, saveSettings, profile, type Settings } from './config.ts'
 import { SearchEngine, queryText } from './search.ts'
@@ -431,10 +431,10 @@ async function admin(m: {
   throw new Error('未知操作')
 }
 
-async function cleanAction(m: { type: string; uid: string; token?: string }) {
+async function cleanAction(m: { type: string; uid: string; token?: string; kind?: CleanupKind }) {
   check(typeof m.uid === 'string' && /^\d+$/.test(m.uid), '请刷新设置页')
   if (m.type === 'cleanProgress') return cleanProgress(m.uid)
-  if (m.type === 'cleanCancel') return cancelClean(m.uid)
+  if (m.type === 'cleanCancel') return cancelClean(m.uid, m.kind)
   check(!activeJob, '请等待索引任务结束或暂停后再清理')
   check(m.type === 'cleanPreview' || (m.type === 'cleanExecute' && !!m.token), '请先预览清理范围')
   try {

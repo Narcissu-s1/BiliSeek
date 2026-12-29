@@ -16,6 +16,7 @@ let scopeEdited = false
 let tasks: ReturnType<typeof setupTasks>
 let showProfiles: ReturnType<typeof setupForms>
 let buildAction: 'empty' | 'configure' | 'generate' | 'switch' | 'ready' = 'empty'
+let checkingBuild = false
 let refreshVersion = 0
 
 function showTab() {
@@ -175,11 +176,19 @@ click('sync', () => sync('increment'))
 click('full', () => sync('full'))
 
 click('build', async () => {
+  if (input('build').disabled) return
   if (buildAction === 'configure') {
     location.hash = 'models'
     return
   }
-  const state = await message('status')
+  const model = cfg.selected
+  checkingBuild = true
+  input('build').disabled = true
+  const state = await message('status').finally(() => {
+    checkingBuild = false
+    tasks.lockControls(true)
+  })
+  if (input('build').disabled || cfg.selected !== model) return
   if (!state.count) throw new Error('请先读取并同步收藏')
   const { count, inputs, tokens } = state.estimate
   const question = count
@@ -191,7 +200,6 @@ click('build', async () => {
       tokens +
       ' Token。首次调用可能收费，确认开始？'
     : '已全部向量化，切换到当前模型？'
-  const model = cfg.selected
   const confirmed = await ask({
     title: count ? '确认生成向量？' : '确认切换检索模型？',
     message: el('modelName').textContent + '\n' + question,
@@ -260,7 +268,8 @@ async function open() {
   const link = el('space') as HTMLAnchorElement
   link.href = 'https://space.bilibili.com/' + uid + '/favlist'
   link.textContent = '打开我的收藏夹 ↗'
-  tasks = setupTasks(uid, refresh, () => buildAction !== 'empty' && buildAction !== 'ready', () => cfg.selected)
+  const canBuild = () => !checkingBuild && buildAction !== 'empty' && buildAction !== 'ready'
+  tasks = setupTasks(uid, refresh, canBuild, () => cfg.selected)
   showProfiles = setupForms(() => cfg, save, refresh)
   await Promise.all([refresh(), tasks.checkTasks()])
   for (const section of accountSections) section.inert = false

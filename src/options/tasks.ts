@@ -1,4 +1,5 @@
 import { alertText, click, dismissAlert, el, fail, input, message, set } from './ui.ts'
+import type { CleanupKind } from '../cleanup.ts'
 import type { Folder } from '../types.ts'
 
 interface Progress {
@@ -20,7 +21,7 @@ export function setupTasks(uid: string, refresh: () => Promise<void>, canBuild: 
   let cleanToken = ''
   let cleanPhase: 'preview' | 'execute' | 'watch' | '' = ''
   let stoppingClean = false
-  let cleanupProgress: Progress | undefined
+  let cleanupProgress: (Progress & { kind: CleanupKind }) | undefined
   let locked: boolean | undefined
 
   function drawActions() {
@@ -47,10 +48,12 @@ export function setupTasks(uid: string, refresh: () => Promise<void>, canBuild: 
     el('stopClean').hidden = !cleanPhase
     input('stopClean').disabled = stoppingClean
     set('stopClean', cleanPhase === 'preview' ? '取消预览' : '停止后续操作')
+    const deleting = cleanupProgress?.kind === 'delete'
+    input('cleanCancel').disabled = stoppingClean || deleting
+    if (deleting) return
     set('cleanPreview', cleanToken ? '重新预览' : '预览失效收藏')
     el('cleanExecute').hidden = !cleanToken
     el('cleanCancel').hidden = !cleanPhase && !cleanToken
-    input('cleanCancel').disabled = stoppingClean
     set('cleanCancel', cleanPhase === 'preview' ? '取消预览' : cleanToken ? '取消' : '停止后续操作')
   }
 
@@ -155,14 +158,15 @@ export function setupTasks(uid: string, refresh: () => Promise<void>, canBuild: 
     if (!cleanPhase) {
       cleanToken = ''
       drawActions()
-      await message('cleanCancel')
+      await message('cleanCancel', { kind: 'clean' })
       return cleanReport('')
     }
     stoppingClean = true
     drawActions()
-    cleanReport('正在停止，已发出的请求可能仍会完成。')
+    const kind = cleanupProgress?.kind ?? 'clean'
+    if (kind === 'clean') cleanReport('正在停止，已发出的请求可能仍会完成。')
     try {
-      await message('cleanCancel')
+      await message('cleanCancel', { kind })
     } catch (e) {
       stoppingClean = false
       drawActions()
@@ -172,16 +176,16 @@ export function setupTasks(uid: string, refresh: () => Promise<void>, canBuild: 
   click('cleanCancel', cancelClean)
   click('stopClean', cancelClean)
 
-  function showCleanup(progress: Progress & { busy: boolean }) {
+  function showCleanup(progress: Progress & { busy: boolean; kind: CleanupKind }) {
     if (progress.busy) {
       cleanPhase ||= 'watch'
       cleanupProgress = progress
-      if (!stoppingClean) cleanReport(progress.message)
+      if (progress.kind === 'clean' && !stoppingClean) cleanReport(progress.message)
     } else if (cleanPhase === 'watch') {
       cleanPhase = ''
       stoppingClean = false
       cleanupProgress = undefined
-      cleanReport('任务已结束，请重新预览以核对站内收藏。')
+      if (progress.kind === 'clean') cleanReport('任务已结束，请重新预览以核对站内收藏。')
       void refresh().catch(fail)
     }
     drawActions()

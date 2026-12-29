@@ -79,6 +79,7 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
   let revision = 0
   let timer = 0
   let submitted = false
+  let fallbackNotice = ''
   let current: SearchRequest | undefined
   let total = 0
   const videos = new Map<string, Video>()
@@ -153,11 +154,11 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
     return send<SearchResult>({ type: 'search', uid: info.uid, request })
   }
 
-  function showCount(request: SearchRequest, message = '') {
+  function showCount(request: SearchRequest) {
     const preview = mode.value === 'mixed' && request.mode === 'keyword' && request.text
     const count = total ? total.toLocaleString() + ' 条结果' : '没有匹配项'
     const hint = preview ? '回车补充语义结果' : !total && request.text ? '请更换关键词或放宽范围' : ''
-    notice.textContent = [count, message, hint].filter(Boolean).join(' · ')
+    notice.textContent = [count, fallbackNotice || hint].filter(Boolean).join(' · ')
     exportButton.hidden = !info.debug || !total
     more.hidden = results.childElementCount >= total
     more.textContent = '加载更多（已显示 ' + results.childElementCount + ' / ' + total + '）'
@@ -180,6 +181,13 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
     try {
       const response = await search(request)
       if (version !== revision || spaceUid() !== info.uid) return
+      range.disabled = !response.semanticUsed
+      // 降级后，分页、筛选和评分导出沿用同一份关键词结果，回车才重试模型。
+      if (!response.semanticUsed && response.notice) {
+        fallbackNotice = response.notice + '，按回车重试'
+        request.mode = 'keyword'
+        if (current) current.mode = 'keyword'
+      }
       while (response.hits.length < Math.min(depth, response.total)) {
         const next = await search({ ...request, offset: response.hits.length })
         if (version !== revision || spaceUid() !== info.uid) return
@@ -201,7 +209,7 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
         videos.clear()
       }
       for (const { video } of response.hits) videos.set(video.bvid, video)
-      showCount(request, response.notice)
+      showCount(request)
       if (!response.hits.length) more.hidden = true
     } catch (error) {
       if (version !== revision) return
@@ -234,7 +242,7 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
     batch.reset()
     more.hidden = exportButton.hidden = true
     exportButton.disabled = false
-    range.disabled = mode.value === 'keyword' || !submitted || !text
+    if (!submitted || !text || mode.value === 'keyword' || fallbackNotice) range.disabled = true
     scope.show(status.value !== 'trash')
     sync.hidden = info.count > 0 || status.value !== 'active'
     native?.main.classList.toggle('biliseek-showing', !!text || browse)
@@ -251,7 +259,7 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
     notice.textContent = '正在搜索…'
     current = {
       text,
-      mode: (submitted && text ? mode.value : 'keyword') as SearchRequest['mode'],
+      mode: (submitted && text && !fallbackNotice ? mode.value : 'keyword') as SearchRequest['mode'],
       status: status.value as SearchRequest['status'],
       folders: status.value === 'trash' ? [] : [...selected],
       looseness: Number(range.value),
@@ -264,21 +272,26 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
   }
 
   function submit() {
+    fallbackNotice = ''
     submitted = true
     refresh()
   }
   function preview() {
+    fallbackNotice = ''
     submitted = false
     refresh(125)
   }
 
   mode.onchange = () => {
+    fallbackNotice = ''
     submitted = false
     refresh()
     input.focus({ preventScroll: true })
   }
   status.onchange = () => refresh()
-  range.oninput = () => refresh(100)
+  range.oninput = () => {
+    if (!range.disabled) refresh(100)
+  }
   more.onclick = () => {
     if (current) void load({ ...current, offset: results.childElementCount }, revision)
   }
@@ -332,6 +345,7 @@ export function openPanel(info: PageInfo, native: Native, launcher: HTMLElement,
     info = next
     updateModes()
     if (reset) {
+      fallbackNotice = ''
       selected.clear()
       input.value = ''
       submitted = false

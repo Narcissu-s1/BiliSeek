@@ -8,7 +8,7 @@ import { unzipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
 const uid = '99887766'
-const previousVersion = '0.1.0'
+const previousVersion = '0.2.0'
 const previous = resolve(import.meta.dirname, `../../BiliSeek-${previousVersion}-Chrome.zip`)
 const current = resolve(import.meta.dirname, '../extension')
 const root = mkdtempSync(join(tmpdir(), 'biliseek-upgrade-'))

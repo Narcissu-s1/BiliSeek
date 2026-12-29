@@ -9,7 +9,7 @@ interface Question {
 
 export function ask(question: Question): Promise<boolean> {
   const { signal } = question
-  if (signal?.aborted) return Promise.resolve(false)
+  if (signal?.aborted || document.querySelector('dialog.biliseek-dialog')) return Promise.resolve(false)
   const dialog = document.createElement('dialog')
   dialog.className = 'biliseek-dialog'
   dialog.setAttribute('aria-labelledby', 'biliseek-question')

@@ -5,6 +5,20 @@ import { openPanel } from './content/panel.ts'
 
 const lifetime = new AbortController()
 const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+let themeFrame = 0
+const styles = new MutationObserver((changes) => {
+  const isStyle = (node: Node) => node instanceof HTMLStyleElement || node instanceof HTMLLinkElement
+  for (const change of changes) {
+    if (
+      isStyle(change.target) ||
+      change.target.parentElement instanceof HTMLStyleElement ||
+      [...change.addedNodes, ...change.removedNodes].some(isStyle)
+    ) {
+      scheduleTheme()
+      break
+    }
+  }
+})
 const observer = new MutationObserver((changes) => {
   if (changes.some(change => change.type === 'attributes')) inspectNative = true
   if (location.href !== route || inspectNative || !stable()) schedule()
@@ -123,6 +137,10 @@ function unmount(restore = false) {
   binding = undefined
   observer.disconnect()
   resize.disconnect()
+  styles.disconnect()
+  document.head.removeEventListener('load', onStyleLoad, true)
+  cancelAnimationFrame(themeFrame)
+  themeFrame = 0
 }
 
 function stable() {
@@ -137,9 +155,17 @@ function stable() {
 
 // 找到原生入口后，只跟踪它和启动按钮到根节点的路径。站内其他子树和搜索结果的变化无需重查布局。
 function watch(native: Native, launcher: HTMLElement) {
+  styles.observe(document.head, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributeFilter: ['href', 'rel', 'media', 'disabled', 'type'],
+  })
+  document.head.addEventListener('load', onStyleLoad, true)
   const attributeFilter = ['class', 'style', 'hidden', 'disabled', 'readonly', 'data-theme', 'theme']
   if (!native) {
-    observer.observe(document.documentElement, { subtree: true, childList: true, attributeFilter })
+    observer.observe(document.documentElement, { childList: true, attributeFilter })
+    observer.observe(document.body, { subtree: true, childList: true, attributeFilter })
     return
   }
   resize.observe(native.input)
@@ -150,12 +176,25 @@ function watch(native: Native, launcher: HTMLElement) {
   }
 }
 
+// 外链插入时样式可能尚未生效。加载完成后只更新配色，不重新定位搜索框。
+function onStyleLoad(event: Event) {
+  if (event.target instanceof HTMLLinkElement && event.target.relList.contains('stylesheet')) scheduleTheme()
+}
+
+function scheduleTheme() {
+  if (!binding || themeFrame) return
+  themeFrame = requestAnimationFrame(() => {
+    themeFrame = 0
+    if (connected()) syncTheme()
+  })
+}
+
 // 读取站点实际背景色，兼容系统与站内手动主题相反的情况。
 function syncTheme() {
   if (!binding) return
   const background = getComputedStyle(session?.panel ?? binding.launcher, '::after').color
-  const color = background.match(/^rgb\((\d+), (\d+), (\d+)\)$/)
-  const dark = color
+  const color = background.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/)
+  const dark = color && Number(color[4] ?? 1) > 0
     ? Number(color[1]) * 299 + Number(color[2]) * 587 + Number(color[3]) * 114 < 128000
     : systemTheme.matches
   const theme = dark ? 'dark' : 'light'
@@ -247,7 +286,7 @@ function schedule() {
 }
 
 const events = { signal: lifetime.signal }
-systemTheme.addEventListener('change', syncTheme, events)
+systemTheme.addEventListener('change', scheduleTheme, events)
 const navigation = (window as Window & { navigation?: EventTarget }).navigation
 navigation?.addEventListener('currententrychange', schedule, events)
 window.addEventListener('resize', () => {

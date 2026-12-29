@@ -59,6 +59,7 @@ export interface SearchHit {
 export interface SearchResult {
   hits: SearchHit[]
   total: number
+  semanticUsed: boolean
   notice?: string
 }
 export interface PageInfo {

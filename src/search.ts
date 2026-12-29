@@ -357,6 +357,6 @@ export class SearchEngine {
       }
       return result
     })
-    return { total: selected.length, hits }
+    return { total: selected.length, hits, semanticUsed: semantic }
   }
 }

@@ -357,8 +357,32 @@ try {
   await settings.click('nav a[href="#library"]')
   console.log('模型配置覆盖、脏表单保护、按回车保存及两类连接测试通过')
   await change({ holdModel: true })
-  await settings.click('#build')
+  // 挂起状态请求，确保两次点击均在确认框出现前发生。
+  const checks = await settings.evaluate(async () => {
+    const send = chrome.runtime.sendMessage
+    const { promise, resolve } = Promise.withResolvers()
+    let calls = 0
+    chrome.runtime.sendMessage = async (request) => {
+      if (request.type === 'status') {
+        calls++
+        await promise
+      }
+      return send.call(chrome.runtime, request)
+    }
+    const button = document.querySelector('#build')
+    button.click()
+    button.click()
+    await Promise.resolve()
+    chrome.runtime.sendMessage = send
+    resolve()
+    return { calls, disabled: button.disabled }
+  })
+  assert.deepEqual(checks, { calls: 1, disabled: true })
   await settings.waitForSelector('dialog[open]')
+  await settings.evaluate(() => document.querySelector('#remove').click())
+  assert.equal(await settings.locator('dialog[open]').count(), 1)
+  assert.equal(await settings.locator('#biliseek-question').count(), 1)
+  assert.equal(await settings.locator('#biliseek-description').count(), 1)
   assert.equal(await settings.evaluate(() => document.activeElement.textContent), '取消')
   await settings.click('dialog[open] .biliseek-confirm')
   await settings.click('nav a[href="#backup"]')
@@ -410,6 +434,7 @@ try {
   assert.equal(cached.hits[0].scores['最终排名'], 1)
   await change({ failApi: true })
   const fallback = await search('规划', { mode: 'semantic' })
+  assert.equal(fallback.semanticUsed, false)
   assert.match(fallback.notice, /关键词/)
   assert.equal(fallback.hits[0].video.title, '规划教程')
   await change({ failApi: false })
@@ -450,6 +475,19 @@ try {
     await page.evaluate(color => document.documentElement.style.setProperty('--bg1', color), color)
     await page.waitForSelector('#biliseek-panel[data-biliseek-theme="' + theme + '"]')
   }
+  await page.emulateMedia({ colorScheme: 'light' })
+  const style = await page.addStyleTag({ content: ':root { --bg1: rgba(10, 20, 30, .8) !important }' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="dark"]')
+  await style.evaluate(node => { node.firstChild.data = ':root { --bg1: rgba(0, 0, 0, 0) !important }' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="light"]')
+  await page.route('**/theme.css', route => route.fulfill({
+    contentType: 'text/css', body: ':root { --bg1: #222 !important }',
+  }))
+  const link = await page.addStyleTag({ url: 'https://space.bilibili.com/theme.css' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="dark"]')
+  await link.evaluate(node => node.remove())
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="light"]')
+  await style.evaluate(node => node.remove())
   await page.click('#biliseek-scope')
   await page.waitForSelector('#biliseek-folders:popover-open')
   await page.keyboard.press('Escape')
@@ -481,6 +519,28 @@ try {
   await input.press('Enter')
   await page.waitForSelector('#biliseek-results[aria-busy="false"] .biliseek-title')
   assert.equal(await page.locator('.biliseek-title').first().textContent(), '声呐教程')
+  for (const mode of ['semantic', 'mixed']) {
+    await page.selectOption('#biliseek-mode', mode)
+    const query = mode === 'mixed' ? '规划教程' : '绘画 教程'
+    const before = (await state()).calls.length
+    await change({ failApi: true })
+    await input.fill(query)
+    await input.press('Enter')
+    await page.locator('#biliseek-notice').filter({ hasText: '401' }).waitFor()
+    assert.ok(await page.isDisabled('#biliseek-range'))
+    await page.dispatchEvent('#biliseek-range', 'input')
+    assert.equal(await page.getAttribute('#biliseek-results', 'aria-busy'), 'false')
+    if (mode === 'semantic') {
+      await page.click('#biliseek-more')
+      await page.waitForFunction(() => document.querySelectorAll('.biliseek-card').length === 32)
+    }
+    assert.equal((await state()).calls.length, before + 1)
+    await change({ failApi: false })
+    await input.press('Enter')
+    await page.waitForSelector('#biliseek-range:enabled')
+    assert.equal((await state()).calls.length, before + 2)
+  }
+  console.log('连续点击仅一次状态查询、单层弹窗、动态样式表、降级停用滑块与回车重试通过')
   await page.click('#biliseek-close')
   assert.equal(await input.inputValue(), '')
   assert.equal(await page.locator('.items').isVisible(), true)
@@ -511,12 +571,17 @@ try {
   assert.match(await page.innerText('.biliseek-history'), /排除夹名11/)
   await page.click('#biliseek-close')
   const deleted = []
+  await settings.click('#cleanPreview')
+  await settings.waitForSelector('#cleanExecute')
+  const report = await settings.textContent('#cleanReport')
+  const deletion = Promise.withResolvers()
   await ctx.addCookies(['DedeUserID', 'bili_jct'].map(name => ({
     name, value: name === 'DedeUserID' ? uid : 'test', domain: '.bilibili.com', path: '/', secure: true,
   })))
   await page.route('https://api.bilibili.com/x/v3/fav/resource/batch-del', async route => {
     const form = new URLSearchParams(route.request().postData())
     deleted.push([form.get('media_id'), form.get('resources')])
+    await deletion.promise
     await route.fulfill({
       headers: { 'access-control-allow-origin': 'https://space.bilibili.com', 'access-control-allow-credentials': 'true' },
       json: { code: deleted.length === 1 ? 0 : -412 },
@@ -536,7 +601,18 @@ try {
   assert.deepEqual(deleted, [])
   await page.click('#biliseek-delete')
   await page.click('dialog[open] .biliseek-confirm')
+  try {
+    await settings.locator('#taskMessage').filter({ hasText: '取消收藏' }).waitFor()
+    assert.equal((await send({ type: 'cleanProgress' })).kind, 'delete')
+    assert.ok(await settings.isDisabled('#cleanExecute'))
+    assert.equal(await settings.textContent('#cleanReport'), report)
+  } finally {
+    deletion.resolve()
+  }
   await page.locator('#biliseek-feedback').filter({ hasText: '已停止' }).waitFor()
+  await settings.waitForSelector('#cleanExecute:enabled')
+  assert.equal(await settings.textContent('#cleanReport'), report)
+  await settings.click('#cleanCancel')
   assert.deepEqual(deleted, [['11', '1:2'], ['22', '1:2']])
   assert.equal(await page.locator('.biliseek-card').count(), 1)
   assert.equal(await page.textContent('.biliseek-membership'), '排除夹名22')
