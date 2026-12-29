@@ -16,7 +16,7 @@ export function estimate(videos: Video[]) {
   return { count: videos.length, inputs: texts.size, tokens }
 }
 
-export async function embed(p: Profile, texts: string[], dim?: number): Promise<Float32Array[]> {
+export async function embed(p: Profile, texts: string[], dim?: number, retries = 2): Promise<Float32Array[]> {
   const url = base(p.url)
   const endpoint = url.endsWith('/embeddings') ? url : url + '/embeddings'
   for (let attempt = 0; ; attempt++) {
@@ -32,7 +32,7 @@ export async function embed(p: Profile, texts: string[], dim?: number): Promise<
         throw new Error('模型请求超时，服务端可能已处理本批，重试可能重复计费')
       throw new Error('无法连接向量接口，请检查网络、地址和扩展的访问权限')
     })
-    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+    if ((response.status === 429 || response.status >= 500) && attempt < retries) {
       const retry = response.headers.get('Retry-After')
       const seconds = retry ? Number(retry) || Math.ceil((Date.parse(retry) - Date.now()) / 1000) : 0
       check(!(seconds > 20), '服务限流，请在 ' + seconds + ' 秒后继续')
@@ -95,6 +95,7 @@ export async function buildVectors(
     failure: unknown
   let dim: number | undefined = data.vectors[id]?.values().next().value?.title.length
   const memory = new Map<string, Float32Array>()
+  const report = (label: string) => progress(label + ' · ' + count + ' / ' + videos.length, count, videos.length)
   for (const pair of data.vectors[id]?.values() ?? []) {
     memory.set(pair.titleHash, pair.title)
     memory.set(pair.combinedHash, pair.combined)
@@ -121,11 +122,11 @@ export async function buildVectors(
           const start = Math.max(nextAt, Date.now())
           nextAt = start + interval
           while (start > Date.now() && !failure) {
-            await progress('等待调用额度 · ' + count + ' / ' + videos.length)
+            await report('等待调用额度')
             await wait(Math.min(4000, start - Date.now()))
           }
           if (failure) return
-          await progress('生成向量 · ' + count + ' / ' + videos.length)
+          await report('生成向量')
           const chunk = entries.slice(offset, offset + batch)
           const res = await embed(
             p,
@@ -147,6 +148,7 @@ export async function buildVectors(
         }
         await savePairs(data, id, pairs)
         count += group.length
+        await report('生成向量')
       }
     } catch (e) {
       failure = e

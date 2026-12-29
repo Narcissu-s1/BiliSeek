@@ -14,6 +14,7 @@ export interface Video {
   author: string
   duration: number
   folders: string[]
+  previousFolders?: string[]
   status: 'active' | 'invalid' | 'trash'
   archived?: true
   updatedAt: number
@@ -77,5 +78,5 @@ export type DeleteRequest = {
 export type PageMessage =
   | { type: 'info' }
   | { type: 'search'; uid: string; request: SearchRequest }
-  | { type: 'options' }
+  | { type: 'options'; section?: 'library' }
   | DeleteRequest

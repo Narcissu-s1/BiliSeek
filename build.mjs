@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 
 const dir = 'extension'
 await mkdir(dir, { recursive: true })
@@ -11,8 +11,13 @@ await build({
   target: 'chrome120',
   legalComments: 'eof',
 })
-for (const f of ['manifest.json', 'src/content.css', 'src/options.html', 'src/options.css']) {
+for (const f of ['manifest.json', 'src/options.html']) {
   await copyFile(f, dir + '/' + f.split('/').pop())
+}
+const dialog = await readFile('src/dialog.css', 'utf8')
+for (const file of ['content.css', 'options.css']) {
+  const css = await readFile('src/' + file, 'utf8')
+  await writeFile(dir + '/' + file, css + '\n' + dialog)
 }
 await writeFile(
   dir + '/offscreen.html',

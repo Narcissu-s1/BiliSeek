@@ -17,11 +17,13 @@ type Job = {
   action: Action
   state: 'running' | 'paused' | 'failed' | 'done'
   message: string
+  current?: number
+  total?: number
   started: number
   model: string
 }
 let cache: Snapshot | undefined, engine: SearchEngine | undefined
-let activeJob: Job | undefined,
+let activeJob: { uid: string; job: Job } | undefined,
   pause = false
 let account = '',
   verified = 0
@@ -76,7 +78,12 @@ function scoped(d: Snapshot, s: Settings): Snapshot {
   return {
     ...d,
     folders: d.folders.filter((f) => permitted(f.id)),
-    videos: videos.map((v) => ({ ...v, folders: v.folders.filter(permitted) })),
+    videos: videos.map((v) => {
+      const copy = { ...v, folders: v.folders.filter(permitted) }
+      // 历史夹名不再关联可校验的编号，限定同步范围时只在本机保留。
+      if (s.allowed) delete copy.previousFolders
+      return copy
+    }),
     vectors: Object.fromEntries(
       Object.entries(d.vectors).map(([id, rows]) => [id, new Map([...rows].filter(([bv]) => keep.has(bv)))])
     ),
@@ -86,20 +93,33 @@ function waiting(d: Snapshot, s: Settings) {
   const rows = d.vectors[s.selected]
   return d.videos.filter((v) => enabled(s, v) && v.status === 'active' && !rows?.has(v.bvid))
 }
-function readInfo(data: Snapshot, s: Settings) {
+async function readInfo(data: Snapshot, s: Settings) {
   const visible = data.videos.filter((v) => v.status === 'active' && enabled(s, v))
   const id = s.active || s.selected
+  const p = id ? await profile(s, id) : undefined
   return {
     uid: data.uid,
     folders: data.folders.filter((f) => !s.allowed || s.allowed.includes(f.id)),
     count: visible.length,
-    ready: visible.filter((v) => data.vectors[id]?.has(v.bvid)).length,
+    ready: p ? visible.filter((v) => data.vectors[id]?.has(v.bvid)).length : 0,
+    model: p?.model || '',
     debug: s.debug,
   }
 }
+async function openLibrary() {
+  const base = chrome.runtime.getURL('options.html')
+  const url = base + '#library'
+  const tabs = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] })
+  const page = tabs.find((tab) => tab.frameId === 0 && tab.documentUrl?.split('#')[0] === base)
+  if (page) {
+    await chrome.tabs.update(page.tabId, { url: page.documentUrl === url ? undefined : url, active: true })
+    await chrome.windows.update(page.windowId, { focused: true })
+  } else await chrome.tabs.create({ url })
+}
 async function page(m: PageMessage, tabId?: number) {
   if (m.type === 'options') {
-    await chrome.runtime.openOptionsPage()
+    if (m.section === 'library') await openLibrary()
+    else await chrome.runtime.openOptionsPage()
     return { ok: true }
   }
   if (m.type === 'deleteFavorites') {
@@ -107,17 +127,15 @@ async function page(m: PageMessage, tabId?: number) {
     check(!activeJob, '请等待索引任务结束或暂停后再删除')
     try {
       const result = await runClean(m.uid, { request: m, tabId }, () => snapshot(m.uid))
-      const info = readInfo(await snapshot(m.uid), await settings(m.uid))
-      return { ...result, info }
+      const [d, s] = await Promise.all([snapshot(m.uid), settings(m.uid)])
+      return { ...result, info: await readInfo(d, s) }
     } finally {
       engine = undefined
     }
   }
   const uid = await user(m.type === 'info')
   const [d, s] = await Promise.all([snapshot(uid), settings(uid)])
-  const id = s.active || s.selected
-  const p = await profile(s, id)
-  if (m.type === 'info') return { ...readInfo(d, s), model: p?.model || '' }
+  if (m.type === 'info') return readInfo(d, s)
   check(m.uid === uid, '账号已切换，请刷新页面')
   const r: SearchRequest = {
     ...m.request,
@@ -126,11 +144,13 @@ async function page(m: PageMessage, tabId?: number) {
   }
   check(r.text.length <= 2048, '搜索词请控制在 2048 字符内')
   const text = queryText(r.text)
+  const id = s.active || s.selected
   const map = d.vectors[id]
   let vector: Float32Array | undefined,
     notice = ''
   if (text && r.mode !== 'keyword') {
     try {
+      const p = await profile(s, id)
       if (!p || !map?.size) throw new Error('尚无可用的语义索引')
       vector = await queryEmbedding(uid, id, p, text, map.values().next().value!.title.length)
     } catch (e) {
@@ -152,7 +172,7 @@ async function status(uid: string) {
   })
   const job = await get<Job>('job:' + uid)
   return {
-    ...readInfo(d, s),
+    ...(await readInfo(d, s)),
     folders: d.folders,
     indexes,
     job,
@@ -166,7 +186,7 @@ async function status(uid: string) {
   }
 }
 
-async function remote(d: Snapshot, s: Settings) {
+async function remote(d: Snapshot, s: Settings, onProgress: (current: number, total: number) => void) {
   check(s.davOn && s.dav.url, '请先启用 WebDAV 并保存设置')
   let device = await get<string>('device')
   if (!device) {
@@ -174,9 +194,15 @@ async function remote(d: Snapshot, s: Settings) {
     await put('device', device)
   }
   let conflicts = 0
-  const merged = await syncDav(scoped(d, s), s.dav, device, (n) => {
-    conflicts = n
-  })
+  const merged = await syncDav(
+    scoped(d, s),
+    s.dav,
+    device,
+    (n) => {
+      conflicts = n
+    },
+    onProgress
+  )
   // 保留仅存在于本机被排除范围中的数据。
   if (s.allowed) {
     const known = new Set(merged.folders.map((f) => f.id))
@@ -184,6 +210,8 @@ async function remote(d: Snapshot, s: Settings) {
     const remoteVideos = new Map(merged.videos.map((v) => [v.bvid, v]))
     for (const v of d.videos) {
       const copy = remoteVideos.get(v.bvid)
+      if (copy && (copy.status === 'trash' || copy.archived) && v.previousFolders)
+        copy.previousFolders = v.previousFolders
       if (copy && copy.status !== 'trash') {
         copy.folders = [...new Set([...copy.folders, ...v.folders.filter((id) => !s.allowed!.includes(id))])]
       }
@@ -208,15 +236,32 @@ async function start(uid: string, action: Action, model = '', resume = false) {
   if (action === 'verify') action = 'increment'
   check(!activeJob && !cleaning(), '已有任务在运行')
   const job: Job = { action, model, state: 'running', started: Date.now(), message: '准备中' }
-  activeJob = job
+  activeJob = { uid, job }
   pause = false
   const key = 'job:' + uid
-  const progress = async (message: string) => {
+  let lastSaved = 0
+  const publish = () => {
+    void chrome.runtime
+      .sendMessage({ type: 'taskProgress', uid, job, busy: job.state === 'running' })
+      .catch(() => {})
+  }
+  const report = (message: string, current?: number, total?: number) => {
+    if (job.message === message && job.current === current && job.total === total) return
+    Object.assign(job, { message, current, total })
+    publish()
+  }
+  const progress = async (message: string, current?: number, total?: number) => {
     if (pause) throw new Error('已暂停')
     check((await user()) === uid, '账号已切换')
-    job.message = message
-    await put(key, job)
+    report(message, current, total)
+    // 细粒度进度通过消息发送，任务恢复只依赖任务类型、模型和独立的扫描断点。
+    if (Date.now() - lastSaved >= 1000) {
+      lastSaved = Date.now()
+      await put(key, job)
+    }
   }
+  const davProgress = (current: number, total: number) =>
+    report('合并 WebDAV 分片 · ' + current + ' / ' + total, current, total)
   try {
     await progress('正在准备任务')
     if (isSync(action) || action === 'build') {
@@ -258,6 +303,7 @@ async function start(uid: string, action: Action, model = '', resume = false) {
       if (s.davOn && !warm) d = await snapshot(uid)
     } else d = await snapshot(uid)
     if (action === 'import') {
+      await progress('正在校验并导入备份')
       const file = await get<Blob>('import:' + uid)
       check(file, '未找到导入文件')
       try {
@@ -272,6 +318,7 @@ async function start(uid: string, action: Action, model = '', resume = false) {
       await put('verify:' + uid, Date.now())
     }
     if (action === 'delete') {
+      await progress('正在删除本地向量索引')
       check(Object.hasOwn(d.vectors, model), '索引不存在')
       delete d.vectors[model]
       d.updatedAt = Date.now()
@@ -283,7 +330,7 @@ async function start(uid: string, action: Action, model = '', resume = false) {
     const requested = action === 'build' ? new Map(waiting(d, s).map((v) => [v.bvid, v])) : null
     if (action === 'dav' || (s.davOn && action === 'build')) {
       await progress('正在合并远端索引')
-      const merged = await remote(d, s)
+      const merged = await remote(d, s, davProgress)
       d = merged.data
       note += merged.note
       if (account === uid) {
@@ -305,12 +352,13 @@ async function start(uid: string, action: Action, model = '', resume = false) {
       await saveSettings(uid, s)
     }
     if (action === 'backup') {
+      await progress('正在生成并下载本地备份')
       note = await saveBackup(d)
       await put('backup:' + uid, { time: Date.now(), version: d.updatedAt, location: note })
     }
     if (s.davOn && (isSync(action) || action === 'build')) {
       await progress('本地已写入，正在合并 WebDAV')
-      const merged = await remote(d, s)
+      const merged = await remote(d, s, davProgress)
       d = merged.data
       note += merged.note
     }
@@ -328,11 +376,14 @@ async function start(uid: string, action: Action, model = '', resume = false) {
       engine = undefined
     }
   } finally {
+    delete job.current
+    delete job.total
     try {
       await put(key, job)
       await chrome.alarms.clear('resume:' + uid)
     } finally {
       activeJob = undefined
+      publish()
     }
   }
   return job
@@ -351,7 +402,10 @@ async function admin(m: {
   check(uid === m.uid, '账号发生变化，请刷新设置页')
   if (m.type === 'status') return status(uid)
   if (m.type === 'folders') return folderList(uid)
-  if (m.type === 'job') return { job: await get<Job>('job:' + uid), busy: !!activeJob || cleaning() }
+  if (m.type === 'job') {
+    const saved = await get<Job>('job:' + uid)
+    return activeJob?.uid === uid ? { job: activeJob.job, busy: true } : { job: saved, busy: false }
+  }
   if (m.type === 'pause') {
     pause = true
     return { ok: true }
@@ -392,6 +446,7 @@ async function cleanAction(m: { type: string; uid: string; token?: string }) {
 
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
   if (m.target === 'offscreen' || sender.id !== chrome.runtime.id) return
+  if (m.type === 'taskProgress' || m.type === 'cleanupProgress') return
   const trusted = sender.url?.startsWith(chrome.runtime.getURL(''))
   const fromSpace = sender.url?.startsWith('https://space.bilibili.com/')
   if (!trusted && !fromSpace) return

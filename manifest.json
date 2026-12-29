@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BiliSeek · 收藏夹语义搜索",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "120",
   "description": "在 B 站收藏夹中按标题和简介找回视频。支持关键词、语义和混合搜索，以及本地备份与 WebDAV 同步。",
   "permissions": ["storage", "alarms", "unlimitedStorage", "offscreen", "downloads"],

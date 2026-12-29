@@ -35,6 +35,7 @@ function videoFields(video: Video) {
     ...(deletedAt == null ? {} : { deletedAt }),
     ...(introPending == null ? {} : { introPending }),
     ...(video.archived ? { archived: true as const } : {}),
+    ...(video.previousFolders == null ? {} : { previousFolders: video.previousFolders }),
   }
 }
 
@@ -61,6 +62,8 @@ function validate(data: Snapshot) {
         (v.deletedAt == null || validNumber(v.deletedAt)) &&
         (v.introPending == null || typeof v.introPending === 'boolean') &&
         (v.archived == null || (v.archived === true && v.status === 'invalid')) &&
+        (v.previousFolders == null ||
+          (Array.isArray(v.previousFolders) && v.previousFolders.every((title) => typeof title === 'string'))) &&
         ['active', 'invalid', 'trash'].includes(v.status),
       '视频字段无效'
     )

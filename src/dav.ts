@@ -17,8 +17,8 @@ interface Head {
   blocks: (string | null)[]
 }
 
-function connection(config: DavConfig, uid: string) {
-  const root = base(config.url) + '/BiliSeek-' + uid + '/'
+function connection(config: DavConfig, uid?: string) {
+  const root = base(config.url) + (uid ? '/BiliSeek-' + uid + '/' : '/')
   const headers = new Headers()
   if (config.username || config.password) {
     const credentials = utf8.encode(config.username + ':' + config.password)
@@ -26,7 +26,7 @@ function connection(config: DavConfig, uid: string) {
   }
   return async function request(method: string, path = '', body?: Uint8Array<ArrayBuffer>) {
     const requestHeaders = new Headers(headers)
-    if (method === 'PROPFIND') requestHeaders.set('Depth', '1')
+    if (method === 'PROPFIND') requestHeaders.set('Depth', uid ? '1' : '0')
     if (method === 'PUT') {
       requestHeaders.set('If-None-Match', '*')
       requestHeaders.set('Content-Type', path.endsWith('.zip') ? 'application/zip' : 'application/json')
@@ -51,10 +51,21 @@ function connection(config: DavConfig, uid: string) {
   }
 }
 
-// PROPFIND 只用于发现本扩展生成的 ASCII 文件名，不跟随服务器提供的外部链接。
-async function listHeads(request: ReturnType<typeof connection>, uid: string) {
+async function readDirectory(request: ReturnType<typeof connection>) {
   const xml = await (await request('PROPFIND')).text()
   if (!/<(?:[\w.-]+:)?multistatus\b/i.test(xml)) throw new Error('WebDAV 未返回目录列表')
+  return xml
+}
+
+// 探测配置的集合本身，不创建账号目录，也不枚举其中的文件。
+export async function testDav(config: DavConfig) {
+  const xml = await readDirectory(connection(config))
+  if (!/<(?:[\w.-]+:)?collection\b/i.test(xml)) throw new Error('请确认 WebDAV 地址指向可访问的目录')
+}
+
+// PROPFIND 只用于发现本扩展生成的 ASCII 文件名，不跟随服务器提供的外部链接。
+async function listHeads(request: ReturnType<typeof connection>, uid: string) {
+  const xml = await readDirectory(request)
   const latest = new Map<string, { sequence: number; name: string; hash: string }>()
   for (const match of xml.matchAll(/<(?:[\w.-]+:)?href\b[^>]*>([^<]+)<\//gi)) {
     const name = match[1].trim().split('/').pop()!
@@ -190,7 +201,8 @@ export async function syncDav(
   data: Snapshot,
   config: DavConfig,
   device: string,
-  onConflict?: (count: number) => void
+  onConflict?: (count: number) => void,
+  onProgress?: (current: number, total: number) => void
 ): Promise<Snapshot> {
   const uid = data.uid
   if (!/^\d+$/.test(uid) || !device) throw new Error('缺少 UID 或本机编号')
@@ -220,6 +232,7 @@ export async function syncDav(
   }
   const blocks: Head['blocks'] = []
   const local = split(data)
+  onProgress?.(0, parts)
   for (let index = 0; index < parts; index++) {
     let merged = local[index]
     let packed = await pack(merged)
@@ -241,6 +254,7 @@ export async function syncDav(
       const target = (output.vectors[model] ??= new Map())
       for (const [bv, pair] of rows) target.set(bv, pair)
     }
+    onProgress?.(index + 1, parts)
   }
   if (output.videos.some((v) => v.folders.some((id) => !folders.has(id))))
     throw new Error('WebDAV 收藏夹引用缺失')

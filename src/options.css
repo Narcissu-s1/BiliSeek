@@ -27,8 +27,6 @@
   --coral-ink: #962335;
   --coral-border: #efc8ce;
   --focus: #0e8ea8;
-  --mark-bg: #fae6a8;
-  --mark-ink: #10212a;
   --shadow-float: 0 8px 24px rgba(16, 33, 42, 0.14);
 
   --radius-card: 12px;
@@ -68,7 +66,7 @@ header {
 }
 
 .top {
-  height: 66px;
+  min-height: 66px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -91,11 +89,41 @@ header {
 }
 
 .brand-name {
-  font: 750 22px system-ui, sans-serif;
-  font-weight: 700;
+  font: 700 22px system-ui, sans-serif;
   letter-spacing: -0.02em;
   color: var(--text);
   white-space: nowrap;
+}
+
+#taskBar {
+  flex: 1;
+  max-width: 580px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-detail {
+  flex: 1;
+  min-width: 0;
+}
+
+#taskMessage {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#taskProgress {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
 }
 
 .brand-sub {
@@ -444,6 +472,11 @@ article {
   color: var(--muted);
 }
 
+#activeModel {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 #coverageText {
   font: 650 24px system-ui, var(--font-sans);
   letter-spacing: -0.02em;
@@ -598,7 +631,9 @@ select:hover:not(:disabled):not(:focus) {
   border-color: var(--muted);
 }
 
-label {
+form > label:not(.check),
+.fields > label,
+.field {
   display: grid;
   gap: 6px;
   margin-top: 16px;
@@ -606,6 +641,48 @@ label {
   font-weight: 500;
   color: var(--text);
   min-width: 0;
+}
+
+.secret {
+  display: flex;
+  gap: 8px;
+}
+
+.advanced {
+  margin-top: 16px;
+  padding-block: 12px;
+  border-block: 1px solid var(--rule);
+}
+
+.advanced summary {
+  color: var(--accent-ink);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.dirty-note,
+.form-status:empty {
+  display: none;
+}
+
+form[data-dirty] .dirty-note {
+  display: inline;
+  color: var(--coral-ink);
+  font-size: 13px;
+}
+
+.form-status {
+  color: var(--accent-ink);
+  overflow-wrap: anywhere;
+}
+
+.form-status.error,
+#taskMessage.error {
+  color: var(--coral-ink);
+}
+
+button[aria-busy='true'] {
+  cursor: progress;
 }
 
 input[type='checkbox'] {
@@ -625,6 +702,7 @@ input[type='checkbox']:disabled {
 
 .check {
   display: flex;
+  margin-top: 16px;
   align-items: center;
   gap: 9px;
   cursor: pointer;
@@ -632,9 +710,9 @@ input[type='checkbox']:disabled {
   overflow-wrap: anywhere;
 }
 
-/* 单项偏好使用开关，范围多选仍然使用原生复选框。 */
+/* 即时保存的偏好用开关，随表单提交的选项和范围多选用复选框。 */
 @media (forced-colors: none) {
-  article > .check input[type='checkbox'] {
+  .check input[role='switch'] {
     appearance: none;
     display: grid;
     align-items: center;
@@ -645,7 +723,7 @@ input[type='checkbox']:disabled {
     background: var(--faint);
   }
 
-  article > .check input[type='checkbox']::before {
+  .check input[role='switch']::before {
     content: '';
     width: 14px;
     height: 14px;
@@ -655,11 +733,11 @@ input[type='checkbox']:disabled {
     transition: transform 160ms ease;
   }
 
-  article > .check input[type='checkbox']:checked {
+  .check input[role='switch']:checked {
     background: var(--accent);
   }
 
-  article > .check input[type='checkbox']:checked::before {
+  .check input[role='switch']:checked::before {
     transform: translateX(17px);
   }
 }
@@ -788,6 +866,9 @@ input[type='checkbox']:disabled {
 }
 
 #alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   position: fixed;
   bottom: 20px;
   right: 20px;
@@ -796,6 +877,14 @@ input[type='checkbox']:disabled {
   box-shadow: var(--shadow-float);
   font-size: 14px;
   font-weight: 500;
+}
+
+#dismissAlert {
+  color: inherit;
+  flex: none;
+  font-size: 20px;
+  line-height: 1;
+  padding: 4px 8px;
 }
 
 #alert.error,
@@ -939,10 +1028,8 @@ input[type='checkbox']:disabled {
 }
 
 .guide-video mark {
-  color: var(--mark-ink);
-  background: var(--mark-bg);
-  border-radius: 4px;
-  padding: 0 2px;
+  color: #e45580;
+  background: transparent;
 }
 
 .guide-examples > div {
@@ -1153,6 +1240,22 @@ input[type='checkbox']:disabled {
 @media (max-width: 780px) {
   .wrap { width: calc(100% - 32px); }
 
+  .top {
+    flex-wrap: wrap;
+    padding-block: 10px;
+    gap: 8px;
+  }
+
+  #taskBar {
+    flex-basis: 100%;
+    max-width: none;
+    order: 1;
+  }
+
+  html:has(#taskBar:not([hidden])) {
+    scroll-padding-top: 52px;
+  }
+
   .brand-sub {
     display: none;
   }
@@ -1264,8 +1367,6 @@ input[type='checkbox']:disabled {
     --coral-ink: #ffb2bc;
     --coral-border: #5a2a33;
     --focus: #6ad3e6;
-    --mark-bg: #544118;
-    --mark-ink: #f9eac2;
     --shadow-float: 0 10px 28px rgba(0, 0, 0, 0.45);
   }
 

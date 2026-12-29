@@ -54,6 +54,7 @@ test('ZIP 完整恢复，独立向量缓冲区，导出排除密钥和运行态'
 test('站内失效清理标记随旧格式 ZIP 往返，两路向量原样保留', async () => {
   const input = fixture()
   input.videos[1].archived = true
+  input.videos[1].previousFolders = ['学习', '原收藏夹']
   assert.deepEqual(await readBackup(await makeBackup(input), input.uid), input)
 })
 

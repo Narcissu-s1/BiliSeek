@@ -1,5 +1,5 @@
 import { check, currentUser, folderList, idSize, readIds, wait } from './bili.ts'
-import { archiveVideos, get, put, saveSync } from './db.ts'
+import { archiveVideos, folderNames, get, put, saveSync } from './db.ts'
 import { settings } from './config.ts'
 import type { CleanReply, DeleteRequest, Folder, Snapshot, Video } from './types.ts'
 
@@ -13,15 +13,20 @@ interface Plan {
 
 const planKey = 'cleanPreview'
 let running = '',
-  stopping = false,
-  message = ''
+  stopping = false
+let progress: { message: string; current?: number; total?: number } = { message: '' }
 
 export function cleaning() {
   return !!running
 }
 
 export function cleanProgress(uid: string) {
-  return { busy: running === uid, message: running === uid ? message : '' }
+  return running === uid ? { busy: true, ...progress } : { busy: false, message: '' }
+}
+
+function report(uid: string, message: string, current?: number, total?: number) {
+  progress = { message, current, total }
+  void chrome.runtime.sendMessage({ type: 'cleanupProgress', uid, ...cleanProgress(uid) }).catch(() => {})
 }
 
 export async function cancelClean(uid: string) {
@@ -91,7 +96,7 @@ async function withCollectionPage<T>(uid: string, work: (tabId: number) => Promi
     if (tab.id != null && !tab.discarded && !tab.incognito && (await ready(tab.id, uid))) return work(tab.id)
   }
   check(!stopping, '已停止，未提交清理请求')
-  message = '正在打开本人的 B 站收藏页'
+  report(uid, '正在打开本人的 B 站收藏页')
   const tab = await chrome.tabs.create({ url, active: false })
   if (tab.id == null) throw new Error('无法打开收藏页，未提交清理请求')
   try {
@@ -138,7 +143,8 @@ async function cleanFolders(data: Snapshot, plan: Plan, latest: Map<string, Fold
       skipped.push(f.title + '（已删除、改名或清空）')
       continue
     }
-    message = '正在清理「' + f.title + '」 · ' + (i + 1) + ' / ' + plan.folders.length
+    const total = plan.folders.length
+    report(uid, '正在清理「' + f.title + '」 · 已处理 ' + i + ' / ' + total, i, total)
     try {
       if (i) await wait(1250)
       const before = known.size ? await members(f.id, live.count) : undefined
@@ -207,13 +213,16 @@ async function deleteFavorites(data: Snapshot, request: DeleteRequest, tabId: nu
   const { allowed } = await settings(uid)
   const folders = await folderList(uid)
   const videos = new Map(data.videos.map(v => [v.bvid, v]))
+  const removed: { folderId: string; bvids: string[] }[] = []
+  const total = request.groups.reduce((sum, group) => sum + new Set(group.bvids).size, 0)
   let done = 0
   try {
     for (const { folderId, title, bvids } of request.groups) {
       const folder = folders.find(f => f.id === folderId)
       if (!folder || folder.title !== title || (allowed && !allowed.includes(folderId)))
         throw new Error('收藏夹范围已变化，请重新同步')
-      message = '正在从「' + folder.title + '」取消收藏'
+      const label = '正在从「' + folder.title + '」取消收藏'
+      report(uid, label + ' · ' + done + ' / ' + total, done, total)
       const { ids } = await members(folderId, folder.count)
       const targets = [...new Set(bvids)].map(bv => {
         const video = videos.get(bv)
@@ -234,15 +243,22 @@ async function deleteFavorites(data: Snapshot, request: DeleteRequest, tabId: nu
         if (!reply) throw new Error('收藏页连接中断，请在 B 站核对结果')
         if ('error' in reply) throw new Error(reply.error)
         if (reply.code !== 0) throw new Error('B 站拒绝删除，错误码 ' + reply.code)
-        const removed = new Set(batch.map(item => item.bv))
+        const idsRemoved = new Set(batch.map(item => item.bv))
         const now = Math.max(Date.now(), data.updatedAt + 1)
         const tombstones = { ...data.tombstones }
         const updated = data.videos.map((v): Video => {
-          if (!removed.has(v.bvid)) return v
+          if (!idsRemoved.has(v.bvid)) return v
           const remaining = v.folders.filter(id => id !== folderId)
           if (remaining.length) return { ...v, folders: remaining, updatedAt: now }
           tombstones[v.bvid] = now
-          return { ...v, folders: [], status: 'trash', deletedAt: now, updatedAt: now }
+          return {
+            ...v,
+            previousFolders: folderNames(data.folders, videos.get(v.bvid)!),
+            folders: [],
+            status: 'trash',
+            deletedAt: now,
+            updatedAt: now,
+          }
         })
         folder.count -= batch.length
         const next = {
@@ -256,13 +272,15 @@ async function deleteFavorites(data: Snapshot, request: DeleteRequest, tabId: nu
           throw new Error('本批已在 B 站取消收藏，本地保存失败，请重新同步')
         })
         Object.assign(data, next)
+        removed.push({ folderId, bvids: [...idsRemoved] })
         done += batch.length
+        report(uid, label + ' · ' + done + ' / ' + total, done, total)
       }
     }
-    return { message: '已取消 ' + done + ' 条收藏（按收藏夹计）' }
+    return { removed, message: '已取消 ' + done + ' 条收藏（按收藏夹计）' }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return { message: '已更新 ' + done + ' 条收藏，后续已停止。' + reason }
+    return { removed, message: '已更新 ' + done + ' 条收藏，后续已停止。' + reason }
   }
 }
 
@@ -274,7 +292,7 @@ export async function runClean(
   check(!running, '已有清理任务在运行')
   running = uid
   stopping = false
-  message = '正在核对 B 站账号和收藏夹'
+  report(uid, '正在核对 B 站账号和收藏夹')
   try {
     check((await currentUser()) === uid, '账号发生变化，请刷新设置页')
     const data = await load()
@@ -282,6 +300,6 @@ export async function runClean(
     return action === undefined ? await preview(data) : await execute(data, action)
   } finally {
     running = ''
-    message = ''
+    report(uid, '')
   }
 }

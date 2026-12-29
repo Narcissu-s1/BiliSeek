@@ -46,9 +46,9 @@ export async function verifyScale(settings, profileDir, uid, model, send, search
     await settings.reload()
     await settings.locator('#account').filter({ hasText: uid }).waitFor()
     await settings.click('nav a[href="#backup"]')
-    settings.once('dialog', (d) => d.accept())
     const start = performance.now()
     await settings.locator('#file').setInputFiles(path)
+    await settings.click('dialog[open] .biliseek-confirm')
     await settings.waitForFunction(
       (n) => Number(document.querySelector('#count').textContent.replace(/\D/g, '')) === n,
       n,
