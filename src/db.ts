@@ -1,4 +1,4 @@
-import type { Snapshot, VectorPair } from './types.ts'
+import type { Folder, Snapshot, VectorPair, Video } from './types.ts'
 
 let opening: Promise<IDBDatabase> | undefined
 function database() {
@@ -83,6 +83,11 @@ export async function saveSync(data: Snapshot, removed: Set<string>) {
   await done(tx)
 }
 
+// 收藏关系被移除、原夹被改名或删除后，仍可展示归档时的名称。
+export function folderNames(folders: Folder[], video: Video): string[] {
+  return video.previousFolders ?? folders.filter((f) => video.folders.includes(f.id)).map((f) => f.title)
+}
+
 // 清理仅更新失效历史。向量、查询缓存和模型配置均不参与这个事务。
 export async function archiveVideos(data: Snapshot, removed: Set<string>) {
   const { vectors, ...meta } = data
@@ -90,7 +95,13 @@ export async function archiveVideos(data: Snapshot, removed: Set<string>) {
   const now = Date.now()
   meta.videos = data.videos.map((v) =>
     removed.has(v.bvid) && !v.archived && v.status !== 'trash'
-      ? { ...v, status: 'invalid' as const, archived: true as const, updatedAt: now }
+      ? {
+          ...v,
+          status: 'invalid' as const,
+          archived: true as const,
+          previousFolders: folderNames(data.folders, v),
+          updatedAt: now,
+        }
       : v
   )
   if (!meta.videos.some((v, i) => v !== data.videos[i])) return

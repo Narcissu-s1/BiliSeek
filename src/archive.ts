@@ -1,5 +1,4 @@
 import type { Snapshot } from './types.ts'
-import { makeBackup } from './backup-format.ts'
 export { makeBackup, readBackup } from './backup-format.ts'
 export { syncDav } from './dav.ts'
 
@@ -26,20 +25,18 @@ async function downloadBackup(name: string, url: string, size: number) {
   throw new Error('等待备份下载超时')
 }
 
-export async function exportBackup(data: Snapshot) {
-  const uid = data.uid
-  if (!/^\d+$/.test(uid)) throw new Error('无效的备份 UID')
+export async function exportBackup(uid: string): Promise<string> {
   const name = 'BiliSeek-' + uid + '-' + Date.now() + '.zip'
-  const blob = await makeBackup(data)
-  const url = URL.createObjectURL(blob)
-  try {
-    return (await downloadBackup(name, url, blob.size)).location
-  } finally {
-    URL.revokeObjectURL(url)
-  }
+  return (await saveDownload(uid, name)).location
 }
 
 async function saveDownload(uid: string, name: string) {
+  if (!/^\d+$/.test(uid)) throw new Error('无效的备份 UID')
+  // 扩展只有一个离屏文档，下载完成并撤销 URL 前不能由另一份备份关闭。
+  return navigator.locks.request('biliseek-backup', () => downloadOffscreen(uid, name))
+}
+
+async function downloadOffscreen(uid: string, name: string) {
   const page = 'offscreen.html'
   const existing = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
@@ -82,7 +79,6 @@ async function removeOld(uid: string, record: BackupRecord) {
 
 export async function saveBackup(data: Snapshot): Promise<string> {
   const uid = data.uid
-  if (!/^\d+$/.test(uid)) throw new Error('无效的备份 UID')
   const name = 'biliseek-auto-' + uid + '-' + Date.now() + '-' + crypto.randomUUID().slice(0, 8) + '.zip'
   const record = await saveDownload(uid, name)
   // 独立记录新下载，避免清理旧版子目录或授权目录里的备份。

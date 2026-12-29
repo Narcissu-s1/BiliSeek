@@ -8,7 +8,7 @@ import { unzipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
 const uid = '99887766'
-const previousVersion = '0.5.4'
+const previousVersion = '0.2.1'
 const previous = resolve(import.meta.dirname, `../../BiliSeek-${previousVersion}-Chrome.zip`)
 const current = resolve(import.meta.dirname, '../extension')
 const root = mkdtempSync(join(tmpdir(), 'biliseek-upgrade-'))
@@ -221,7 +221,8 @@ try {
 
   const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'))
   assert.ok(!manifest.permissions.includes('cookies') && !manifest.optional_permissions?.includes('cookies'))
-  const app = await launch('0.1.0')
+  const app = await launch(manifest.version)
+  await app.page.locator('#version').filter({ hasText: 'v' + manifest.version }).waitFor()
   assert.equal(app.id, old.id)
   assert.deepEqual(await readIndex(app.page), before)
   console.log('同目录升级通过，扩展 ID、索引元数据、配置和双模型向量字节均未改变。')

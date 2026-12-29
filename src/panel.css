@@ -1,0 +1,375 @@
+:host {
+  all: initial !important;
+  display: block !important;
+  min-width: 0 !important;
+  color-scheme: light !important;
+  --bs-surface: var(--bg1, #fff);
+  --bs-ink: var(--text1, #18191c);
+  --bs-quiet: var(--text2, #61666d);
+  --bs-edge: var(--line_regular, #e3e5e7);
+  --bs-wash: var(--bg2, #f6f7f8);
+  --bs-blue: var(--brand_blue, var(--bs-brand));
+  --bs-strong: var(--bs-brand);
+  --bs-soft: color-mix(in srgb, var(--bs-blue) 9%, var(--bs-surface));
+  direction: ltr !important;
+}
+section {
+  font:
+    400 14px/1.5 'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--bs-ink);
+  text-align: left;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0 16px;
+  container-type: inline-size;
+}
+:host([data-biliseek-theme='dark']) {
+  color-scheme: dark !important;
+  --bs-surface: var(--bg1, #18191c);
+  --bs-ink: var(--text1, #f1f2f3);
+  --bs-quiet: var(--text2, #aaafb6);
+  --bs-edge: var(--line_regular, #42454c);
+  --bs-wash: var(--bg2, #272a2e);
+  --bs-strong: var(--text_link, var(--bs-brand));
+}
+section :is(button, summary, select, #biliseek-input) {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--bs-edge);
+  border-radius: 7px;
+  background: var(--bs-surface);
+  color: var(--bs-ink);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+section .biliseek-brand span {
+  content: '';
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 65% 36%, 100% 50%, 65% 64%, 50% 100%, 35% 64%, 0% 50%, 35% 36%);
+}
+section :is(button, select, summary):hover {
+  background: var(--bs-soft);
+  color: var(--bs-strong);
+  border-color: var(--bs-blue);
+}
+section :focus-visible {
+  outline: 2px solid var(--bs-focus);
+  outline-offset: 2px;
+}
+section [hidden] {
+  display: none !important;
+}
+section * {
+  box-sizing: border-box;
+}
+:host(.biliseek-floating) {
+  position: fixed !important;
+  z-index: 10002 !important;
+  top: 11vh !important;
+  right: 5vw !important;
+  width: min(90vw, 1020px) !important;
+}
+:host(.biliseek-floating) section {
+  margin: 0;
+  max-height: 78vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bs-surface);
+  border: 1px solid var(--bs-edge);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 12px 60px #0003;
+}
+section .biliseek-form {
+  display: flex;
+  margin: 0 0 16px;
+  gap: 10px;
+}
+section #biliseek-input {
+  flex: 1;
+  min-width: 0;
+  cursor: text;
+}
+section #biliseek-submit {
+  background: var(--bs-brand);
+  color: var(--bs-on-brand);
+  border: 0;
+}
+section .biliseek-tools,
+section .biliseek-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+section .biliseek-brand {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--bs-strong);
+  font-weight: 600;
+  margin-right: 4px;
+}
+section .biliseek-meta {
+  margin: 12px 0;
+  color: var(--bs-quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+section .biliseek-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--bs-quiet);
+}
+section .biliseek-slider:has(:disabled) {
+  opacity: 0.55;
+}
+section #biliseek-range {
+  accent-color: var(--bs-blue);
+  width: clamp(72px, 10cqi, 130px);
+  padding: 0;
+  cursor: pointer;
+}
+section #biliseek-settings {
+  margin-left: auto;
+}
+section #biliseek-close,
+section #biliseek-export {
+  border-color: transparent;
+  color: var(--bs-strong);
+  background: var(--bs-soft);
+}
+section #biliseek-scope::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  margin: 0 1px 4px 10px;
+  transform: rotate(45deg);
+}
+section .biliseek-checks {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--bs-ink);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--bs-edge);
+  border-radius: 10px;
+  background: var(--bs-surface);
+  box-shadow: 0 6px 24px #0002;
+}
+section .biliseek-checks label {
+  display: flex;
+  align-items: center;
+  padding: 9px 8px;
+  gap: 9px;
+  cursor: pointer;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+section .biliseek-checks label:first-child {
+  color: var(--bs-strong);
+}
+section .biliseek-checks label:hover {
+  background: var(--bs-wash);
+}
+section .biliseek-checks input {
+  appearance: auto;
+  accent-color: var(--bs-blue);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin: 0;
+}
+section #biliseek-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 22px 16px;
+}
+section #biliseek-results[inert] {
+  opacity: 0.62;
+  cursor: progress;
+}
+section .biliseek-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 210px;
+  min-width: 0;
+  width: auto;
+  height: auto;
+}
+section .biliseek-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bs-wash);
+  border-radius: 8px;
+  aspect-ratio: 16/9;
+}
+section .biliseek-link,
+section .biliseek-thumbnail,
+section .biliseek-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  object-fit: cover;
+  color: var(--bs-quiet);
+}
+section .biliseek-duration {
+  position: absolute;
+  bottom: 6px;
+  right: 7px;
+  padding: 1px 5px;
+  background: #0009;
+  color: white;
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+section .biliseek-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--bs-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.45;
+  min-height: 2.9em;
+  text-decoration: none;
+  margin: 8px 0 4px;
+}
+section .biliseek-title:hover {
+  color: var(--bs-strong);
+}
+section .biliseek-title mark {
+  color: var(--bs-highlight);
+  background: transparent;
+}
+section .biliseek-byline,
+section .biliseek-scores {
+  color: var(--bs-quiet);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+section .biliseek-scores {
+  line-height: 1.85;
+  font-variant-numeric: tabular-nums;
+}
+section .biliseek-history,
+section .biliseek-membership {
+  color: var(--bs-quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+section .biliseek-membership {
+  display: none;
+  margin-top: 5px;
+  color: var(--bs-strong);
+}
+section .biliseek-editing .biliseek-membership {
+  display: block;
+}
+section .biliseek-history .biliseek-intro {
+  margin: 6px 0;
+  max-height: 15em;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+section .biliseek-history summary,
+section .biliseek-scores summary {
+  padding: 0;
+  border: 0;
+  color: var(--bs-strong);
+}
+section #biliseek-more {
+  display: flex;
+  margin: 24px auto;
+  padding: 0 32px;
+}
+section button:disabled,
+section #biliseek-range:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+section button[aria-busy='true'] {
+  cursor: progress;
+}
+@container (max-width: 500px) {
+  section .biliseek-tools {
+    gap: 7px;
+  }
+  section .biliseek-brand {
+    display: none;
+  }
+  section #biliseek-scope {
+    width: 100%;
+  }
+  section #biliseek-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+section .biliseek-pick {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 9px;
+  cursor: pointer;
+  background: linear-gradient(145deg, #0006, transparent 45%);
+}
+section .biliseek-editing .biliseek-pick {
+  display: block;
+}
+section .biliseek-pick:has(:checked) {
+  background: color-mix(in srgb, var(--bs-blue) 20%, transparent);
+  box-shadow: inset 0 0 0 3px var(--bs-blue);
+  border-radius: 8px;
+}
+section .biliseek-pick input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--bs-blue);
+  cursor: pointer;
+}
+section #biliseek-delete {
+  background: var(--bs-danger);
+  border-color: var(--bs-danger);
+  color: var(--bs-on-danger);
+}
+
+section #biliseek-delete:hover:not(:disabled) {
+  background: var(--bs-danger-hover);
+  border-color: var(--bs-danger-hover);
+}
+section #biliseek-submit:hover {
+  background: var(--bs-brand-hover);
+}

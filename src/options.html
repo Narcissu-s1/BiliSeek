@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" id="biliseek-options">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -13,9 +13,18 @@
     <header>
       <div class="wrap top">
         <div class="brand">
-          <img src="icon128.png" alt="" width="30" height="30" />
+          <img src="icon128.png" alt="" width="38" height="38" />
           <span class="brand-name">BiliSeek</span>
           <span class="brand-sub">收藏搜索</span>
+        </div>
+        <div id="taskBar" hidden>
+          <div class="task-detail">
+            <div id="taskMessage" role="status"></div>
+            <progress id="taskProgress" aria-label="当前任务进度" hidden></progress>
+          </div>
+          <button id="pause" hidden>暂停</button>
+          <button id="resume" hidden>继续任务</button>
+          <button id="stopClean" hidden>停止后续操作</button>
         </div>
         <a id="space" target="_blank" rel="noreferrer" href="https://www.bilibili.com/">前往 B 站 ↗</a>
       </div>
@@ -60,10 +69,13 @@
             <span>检索指南</span>
           </a>
         </nav>
-        <div class="foot">BiliSeek　v0.1.0</div>
+        <div class="foot" id="version"></div>
       </aside>
       <main>
-        <div id="alert" role="status" hidden></div>
+        <div id="alert" hidden>
+          <span id="alertMessage" role="status"></span>
+          <button id="dismissAlert" class="flat" aria-label="关闭提示">×</button>
+        </div>
         <section id="library">
           <div class="page-head">
             <h1>收藏与索引</h1>
@@ -98,7 +110,7 @@
               <div class="panel-head">
                 <h2>选择收藏夹</h2>
                 <div class="row compact">
-                  <button id="read">读取收藏夹</button><button id="all" class="flat">全选</button
+                  <button id="read" class="primary">读取收藏夹</button><button id="all" class="flat">全选</button
                   ><button id="none" class="flat">清空选择</button>
                 </div>
               </div>
@@ -106,7 +118,7 @@
               <div id="selection" role="status">尚未读取收藏夹</div>
               <div id="folders" class="folders" role="group" aria-label="同步范围"></div>
               <div class="sync-modes">
-                <button id="sync" class="primary" aria-describedby="syncHint">增量同步</button>
+                <button id="sync" aria-describedby="syncHint">增量同步</button>
                 <p id="syncHint">
                   比对 BV 号，更新新增、取消和移夹的收藏。
                   <span>每 7 天自动同步 · 上次完成 <span id="lastVerify">—</span></span>
@@ -127,16 +139,16 @@
               <div class="coverage-meter">
                 <div><label for="coverage">语义索引覆盖率</label><strong id="coverageText">—</strong></div>
                 <progress id="coverage" max="1" value="0"></progress>
+                <p id="activeModel" hidden></p>
               </div>
               <dl id="estimate" class="estimate-slot">
-                <div><dt>所选模型</dt><dd id="modelName">尚未选择模型</dd></div>
+                <div><dt id="modelLabel">所选模型</dt><dd id="modelName">尚未选择模型</dd></div>
                 <div><dt>待处理</dt><dd id="pendingCount">—</dd></div>
                 <div><dt>预计文本量</dt><dd id="inputCount">—</dd></div>
                 <div><dt>预估用量</dt><dd id="tokenCount">—</dd></div>
               </dl>
               <div class="row">
-                <button class="primary" id="build">生成向量</button><button id="pause" hidden>暂停</button
-                ><button id="resume" hidden>继续任务</button>
+                <button id="build" disabled>生成向量</button>
               </div>
               <div id="task" role="status">暂无任务</div>
               <p class="note-line">生成向量时，标题和清洗后的简介会发送给所选模型服务。实际用量以服务商账单为准。</p>
@@ -147,7 +159,7 @@
               <h2>检索调试</h2>
             </div>
             <label class="check"
-              ><input id="debug" type="checkbox" />显示各路得分和排名，允许导出检索结果</label
+              ><input id="debug" type="checkbox" role="switch" />显示各路得分和排名，允许导出检索结果</label
             >
             <p>默认仅高亮标题中命中的文字。调试信息只用于比较检索效果。</p>
           </article>
@@ -174,35 +186,46 @@
               <h2>接口配置</h2>
               <button id="new">新建配置</button>
             </div>
-            <label>当前配置<select id="profiles"></select></label>
-            <div class="fields">
-              <label>配置名称<input id="name" placeholder="我的向量服务" /></label
-              ><label>模型名称<input id="model" placeholder="text-embedding-v4" /></label>
-            </div>
-            <label
-              >Base URL<input id="url" type="url" placeholder="填写服务商提供的接口地址，通常以 /v1 结尾" autocomplete="off"
-            /></label>
-            <label
-              >API Key<input type="password" id="key" autocomplete="off" placeholder="密钥仅保存在本机"
-            /></label>
-            <div class="fields triple">
-              <label>每批文本数<input id="batch" type="number" min="1" max="512" /></label
-              ><label>并发请求<input id="concurrency" type="number" min="1" max="6" /></label
-              ><label>每分钟请求数<input id="rpm" type="number" min="1" max="3000" /></label>
-            </div>
-            <div class="row">
-              <button class="primary" id="saveProfile">保存并选用</button
-              ><button id="remove">移除配置</button>
-            </div>
-            <p>
-              保存时申请访问服务地址的权限。更换模型后回到「收藏与索引」生成向量，旧索引可用时将继续提供搜索。
-            </p>
+            <label class="field">当前配置<select id="profiles"></select></label>
+            <form id="profileForm">
+              <div class="fields">
+                <label>配置名称<input id="name" placeholder="我的向量服务" /></label>
+                <label>模型名称<input id="model" placeholder="text-embedding-v4" required /></label>
+              </div>
+              <label>Base URL
+                <input id="url" type="url" placeholder="填写服务商提供的接口地址，通常以 /v1 结尾" autocomplete="off" required />
+              </label>
+              <div class="field">
+                <label for="key">API Key</label>
+                <div class="secret">
+                  <input type="password" id="key" autocomplete="off" placeholder="密钥仅保存在本机" />
+                  <button type="button" id="showKey" aria-controls="key" aria-pressed="false">显示</button>
+                </div>
+              </div>
+              <details class="advanced">
+                <summary>速率与并发高级设置</summary>
+                <div class="fields triple">
+                  <label>每批文本数<input id="batch" type="number" min="1" max="512" required /></label>
+                  <label>并发请求<input id="concurrency" type="number" min="1" max="6" required /></label>
+                  <label>每分钟请求数<input id="rpm" type="number" min="1" max="3000" required /></label>
+                </div>
+              </details>
+              <div class="row">
+                <button class="primary" id="saveProfile">保存并选用</button>
+                <button type="button" id="testProfile">测试连接</button>
+                <button type="button" id="remove" hidden>移除配置</button>
+                <span class="dirty-note">尚未保存</span>
+              </div>
+              <p id="profileStatus" class="form-status" role="status"></p>
+            </form>
+            <p>测试连接仅发送「测试」两个字，可能产生少量费用。保存或测试时会申请服务地址访问权限。</p>
+            <p>编辑会覆盖当前配置。要保留原接口，请新建配置。保存后回到「收藏与索引」生成向量或切换模型。</p>
           </article>
           <article>
             <h2>本机模型索引</h2>
             <div id="indexes"></div>
             <label class="check"
-              ><input id="autoEmbed" type="checkbox" />允许后台为已确认的模型生成增量向量</label
+              ><input id="autoEmbed" type="checkbox" role="switch" />允许后台为已确认的模型生成增量向量</label
             >
             <p>默认关闭。开启后可能产生额外 API 费用。</p>
           </article>
@@ -223,15 +246,19 @@
           </article>
           <article>
             <h2>定期备份</h2>
-            <label class="check"><input type="checkbox" id="autoBackup" />启用本地自动备份</label>
-            <div class="fields">
-              <label>间隔天数<input type="number" id="days" min="1" max="365" /></label>
-            </div>
-            <p>立即备份和自动备份都保存到浏览器默认下载目录。默认每周一次，数据未变则跳过。保留最近三份可识别的自动备份，手动导出不参与轮转。</p>
-            <div class="row">
-              <button class="primary" id="saveBackup">保存设置</button
-              ><button id="backupNow">立即备份</button>
-            </div>
+            <form id="backupForm">
+              <label class="check"><input type="checkbox" id="autoBackup" />启用本地自动备份</label>
+              <div class="fields">
+                <label>间隔天数<input type="number" id="days" min="1" max="365" required /></label>
+              </div>
+              <p>立即备份和自动备份都保存到浏览器默认下载目录。默认每周一次，数据未变则跳过。保留最近三份可识别的自动备份，手动导出不参与轮转。</p>
+              <div class="row">
+                <button class="primary" id="saveBackup">保存设置</button>
+                <button type="button" id="backupNow">立即备份</button>
+                <span class="dirty-note">尚未保存</span>
+              </div>
+              <p id="backupStatus" class="form-status" role="status"></p>
+            </form>
             <p id="lastBackup"></p>
           </article>
         </section>
@@ -242,22 +269,30 @@
           </div>
           <article>
             <h2>WebDAV</h2>
-            <label class="check"><input type="checkbox" id="davOn" />启用双向增量同步</label>
-            <label
-              >已有目录地址<input
-                id="davUrl"
-                type="url"
-                placeholder="粘贴已有 WebDAV 目录的完整网址"
-                autocomplete="off"
-            /></label>
-            <div class="fields">
-              <label>用户名<input id="username" autocomplete="off" /></label
-              ><label>应用密码<input id="password" type="password" autocomplete="off" /></label>
-            </div>
-            <p>启用后按 UID 分目录，在同步、建库及后台定时任务中合并数据。请使用个人专用目录。</p>
-            <div class="row">
-              <button class="primary" id="saveDav">保存设置</button><button id="dav">立即同步</button>
-            </div>
+            <form id="davForm">
+              <label class="check"><input type="checkbox" id="davOn" />启用双向增量同步</label>
+              <label>已有目录地址
+                <input id="davUrl" type="url" placeholder="粘贴已有 WebDAV 目录的完整网址" autocomplete="off" />
+              </label>
+              <div class="fields">
+                <label>用户名<input id="username" autocomplete="off" /></label>
+                <div class="field">
+                  <label for="password">应用密码</label>
+                  <div class="secret">
+                    <input id="password" type="password" autocomplete="off" />
+                    <button type="button" id="showPassword" aria-controls="password" aria-pressed="false">显示</button>
+                  </div>
+                </div>
+              </div>
+              <p>启用后按 UID 分目录，在同步、建库及后台定时任务中合并数据。测试连接只读取目录信息。</p>
+              <div class="row">
+                <button class="primary" id="saveDav">保存设置</button>
+                <button type="button" id="testDav">测试连接</button>
+                <button type="button" id="dav">立即同步</button>
+                <span class="dirty-note">尚未保存</span>
+              </div>
+              <p id="davStatus" class="form-status" role="status"></p>
+            </form>
             <p id="lastDav"></p>
           </article>
         </section>
@@ -290,7 +325,7 @@
               <div><dt>语义检索</dt><dd>按 <kbd>Enter</kbd> 后，分别比较搜索词与「标题」「标题加简介」的意思。较高的相似度占 75%，较低的占 25%。没有有效简介时只看标题。</dd></div>
               <div><dt>混合检索</dt><dd>输入时预览关键词结果，按 <kbd>Enter</kbd> 后结合两路的分数和名次。搜「RTX 5090」这类型号时更看重字面，搜「为什么显卡运行游戏时会突然掉帧」这类描述时更看重语义。改词后要再按一次回车。</dd></div>
             </dl>
-            <p class="guide-tip">「严格 / 宽松」只调整语义结果的门槛。想让某个词一定出现，请用双引号。</p>
+            <p class="guide-tip">有可用向量时才能选择混合或语义检索。输入搜索词并按回车后，可用「严格 / 宽松」调整语义结果的门槛。想让某个词一定出现，请用双引号。</p>
           </article>
           <article>
             <h2>搜索词怎么写？</h2>

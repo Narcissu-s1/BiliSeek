@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeBackup, readBackup, saveBackup } from '../src/archive.ts'
+import { exportBackup, makeBackup, readBackup, saveBackup } from '../src/archive.ts'
 import type { Snapshot } from '../src/types.ts'
 
 const model = 'b'.repeat(64)
@@ -54,6 +54,7 @@ test('ZIP 完整恢复，独立向量缓冲区，导出排除密钥和运行态'
 test('站内失效清理标记随旧格式 ZIP 往返，两路向量原样保留', async () => {
   const input = fixture()
   input.videos[1].archived = true
+  input.videos[1].previousFolders = ['学习', '原收藏夹']
   assert.deepEqual(await readBackup(await makeBackup(input), input.uid), input)
 })
 
@@ -73,6 +74,46 @@ test('拒绝损坏文件、孤立向量、非有限数和缺失收藏夹', async
   await assert.rejects(makeBackup(input), /无效数值/)
   input.folders = []
   await assert.rejects(makeBackup(input), /未知收藏夹/)
+})
+
+test('并发手动导出依次使用离屏文档，下载中断后释放资源且不参与轮转', async (t) => {
+  const original = globalThis.chrome
+  t.after(() => Object.assign(globalThis, { chrome: original }))
+  const events: string[] = []
+  const runtime = {
+    ContextType: { OFFSCREEN_DOCUMENT: 'offscreen' },
+    getURL: (path: string) => path,
+    getContexts: async () => [],
+    sendMessage: async ({ target, type, uid, url }) => {
+      assert.equal(target, 'offscreen')
+      events.push(type)
+      if (type === 'backup-url') return { url: 'blob:' + uid, size: 123 }
+      assert.equal(url, 'blob:120')
+    },
+  }
+  const offscreen = {
+    Reason: { BLOBS: 'BLOBS' },
+    createDocument: async () => { events.push('open') },
+    closeDocument: async () => { events.push('close') },
+  }
+  let count = 0
+  const downloads = {
+    download: async ({ filename, url }) => {
+      assert.match(filename, /^BiliSeek-120-\d+\.zip$/)
+      assert.equal(url, 'blob:120')
+      return ++count
+    },
+    search: async ({ id }) => [
+      { state: id === 1 ? 'interrupted' : 'complete', filename: '下载目录/备份.zip', fileSize: 123 },
+    ],
+  }
+  Object.assign(globalThis, { chrome: { runtime, offscreen, downloads } })
+  const first = exportBackup('120')
+  const second = exportBackup('120')
+  await assert.rejects(first, /中断/)
+  assert.equal(await second, '下载目录/备份.zip')
+  const lifecycle = ['open', 'backup-url', 'backup-revoke', 'close']
+  assert.deepEqual(events, [...lifecycle, ...lifecycle])
 })
 
 test('默认下载目录只清理当前账号、路径和扩展来源均可确认的备份', async () => {

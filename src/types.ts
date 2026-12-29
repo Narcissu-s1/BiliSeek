@@ -14,6 +14,7 @@ export interface Video {
   author: string
   duration: number
   folders: string[]
+  previousFolders?: string[]
   status: 'active' | 'invalid' | 'trash'
   archived?: true
   updatedAt: number
@@ -58,6 +59,7 @@ export interface SearchHit {
 export interface SearchResult {
   hits: SearchHit[]
   total: number
+  semanticUsed: boolean
   notice?: string
 }
 export interface PageInfo {
@@ -75,7 +77,8 @@ export type DeleteRequest = {
   groups: { folderId: string; title: string; bvids: string[] }[]
 }
 export type PageMessage =
+  | { type: 'account' }
   | { type: 'info' }
   | { type: 'search'; uid: string; request: SearchRequest }
-  | { type: 'options' }
+  | { type: 'options'; section?: 'library' }
   | DeleteRequest

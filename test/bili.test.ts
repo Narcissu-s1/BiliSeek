@@ -112,8 +112,10 @@ test('确认后遇到站点拒绝、停止或换号时不会继续发清理请�
   const posts: string[] = []
   let stop = false
   let blocked = true
+  const updates: { busy: boolean; total?: number }[] = []
   Object.assign(globalThis, {
     chrome: {
+      runtime: { sendMessage: async (event: { busy: boolean; total?: number }) => updates.push(event) },
       storage: {
         session: {
           get: async (key: string) => ({ [key]: session.get(key) }),
@@ -153,6 +155,8 @@ test('确认后遇到站点拒绝、停止或换号时不会继续发清理请�
   const result = await runClean('100', token, load)
   assert.ok('failed' in result)
   assert.match(result.failed[0], /HTTP 412/)
+  assert.ok(updates.some((event) => event.busy && event.total === 63))
+  assert.equal(updates.at(-1)?.busy, false)
   assert.deepEqual(checkpoints.get('scan:100'), { page: 42 })
   assert.deepEqual(checkpoints.get('cleanGuard:100'), [])
   assert.equal(result.skipped.length, 62)
@@ -187,6 +191,7 @@ test('站内失效清理保留旧记录和向量，跨 30 天、移除原夹后�
   assert.equal(db.videos.length, 1)
   assert.equal(db.videos[0].status, 'invalid')
   assert.deepEqual(db.videos[0].folders, [])
+  assert.deepEqual(db.videos[0].previousFolders, ['夹11'])
   assert.equal(db.tombstones.BV1, undefined)
   assert.equal(db.vectors.model.get('BV1'), pair)
   assert.equal(db.vectors.model.has('BV2'), false)
@@ -228,6 +233,7 @@ test('移夹保留向量，取消后进回收站，30 天后清理并阻止旧�
   assert.ok(db.vectors.model.has('BV1'))
   reconcile(db, all, [], true, scope, 4000)
   assert.equal(db.videos[0].status, 'trash')
+  assert.deepEqual(db.videos[0].previousFolders, ['夹22'])
   assert.equal(db.tombstones.BV1, 4000)
   reconcile(db, all, [], true, scope, 4000 + 30 * 86400000)
   assert.equal(db.videos.length, 0)

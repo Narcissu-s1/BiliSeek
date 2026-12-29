@@ -1,5 +1,5 @@
 import type { Folder, Snapshot, Video } from './types.ts'
-import { get, put } from './db.ts'
+import { folderNames, get, put } from './db.ts'
 import { cleanIntro } from './search.ts'
 
 // 仅简介改变时旧组合向量必须失效，标题向量仍可供本次生成任务复用。
@@ -148,7 +148,10 @@ export function reconcile(
         continue
       }
       // 清理后接口短暂返回旧失效占位时仍保留历史，直到再次看到有效收藏。
-      if (prior.archived && item.status === 'invalid') item.archived = true
+      if (prior.archived && item.status === 'invalid') {
+        item.archived = true
+        item.previousFolders = folderNames(data.folders, prior)
+      }
       const keep = prior.archived
         ? []
         : prior.folders.filter((id) => !full || (known.has(id) && !scope.has(id)))
@@ -159,7 +162,7 @@ export function reconcile(
       )
         clean.add(bv)
       if (!full) item.favTime = Math.max(item.favTime, prior.favTime)
-      if (unchanged(item, prior)) next.set(bv, prior)
+      if (unchanged(item, prior) && (!prior.archived || prior.previousFolders)) next.set(bv, prior)
       else item.updatedAt = now
     } else if (prior.status === 'trash') {
       if (now - (prior.deletedAt ?? now) < 30 * 86400000) merged.push(prior)
@@ -168,13 +171,27 @@ export function reconcile(
       // 站内清理不会启动本地 30 天删除倒计时。重新收藏后走上面的正常更新。
       const retained = prior.folders.filter((id) => !full || known.has(id))
       merged.push(
-        prior.archived && retained.length === prior.folders.length
+        prior.archived && prior.previousFolders && retained.length === prior.folders.length
           ? prior
-          : { ...prior, status: 'invalid', archived: true, folders: retained, updatedAt: now }
+          : {
+              ...prior,
+              status: 'invalid',
+              archived: true,
+              previousFolders: folderNames(data.folders, prior),
+              folders: retained,
+              updatedAt: now,
+            }
       )
     } else if (full && covered) {
       dead[bv] = now
-      merged.push({ ...prior, status: 'trash', folders: [], deletedAt: now, updatedAt: now })
+      merged.push({
+        ...prior,
+        status: 'trash',
+        previousFolders: folderNames(data.folders, prior),
+        folders: [],
+        deletedAt: now,
+        updatedAt: now,
+      })
     } else {
       const retained = prior.folders.filter((id) => !full || (known.has(id) && !scope.has(id)))
       merged.push(
@@ -211,7 +228,7 @@ export function reconcile(
   return clean
 }
 
-export type Progress = (message: string) => Promise<void>
+export type Progress = (message: string, current?: number, total?: number) => Promise<void>
 export type SyncMode = 'increment' | 'full'
 
 export const idSize = 1000
@@ -355,7 +372,7 @@ export async function scan(data: Snapshot, allowed: string[] | null, mode: SyncM
       done = 0,
       last = Date.now()
     let failure: unknown
-    const report = () => progress(label + ' · ' + done + '/' + total + ' · 最多 ' + width + ' 并发')
+    const report = () => progress(label + ' · ' + done + '/' + total + ' · 最多 ' + width + ' 并发', done, total)
     await report()
     async function worker() {
       while (!failure && cursor < jobs.length) {
@@ -363,7 +380,7 @@ export async function scan(data: Snapshot, allowed: string[] | null, mode: SyncM
           await read(jobs[cursor++])
           done++
           const now = Date.now()
-          if (!failure && now - last >= 200) {
+          if (!failure && (done === total || now - last >= 200)) {
             last = now
             await report()
           }

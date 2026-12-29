@@ -1,18 +1,38 @@
 import { build } from 'esbuild'
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 
 const dir = 'extension'
 await mkdir(dir, { recursive: true })
-await build({
+const tokens = await readFile('src/tokens.css', 'utf8')
+const dialog = await readFile('src/dialog.css', 'utf8')
+const bundle = await build({
   entryPoints: ['background', 'content', 'options', 'offscreen'].map((x) => 'src/' + x + '.ts'),
   outdir: dir,
   bundle: true,
   format: 'iife',
   target: 'chrome120',
   legalComments: 'eof',
+  metafile: true,
+  plugins: [{
+    name: 'panel-css',
+    setup(builder) {
+      builder.onLoad({ filter: /[\\/]panel\.css$/ }, async ({ path }) => ({
+        contents: [tokens, await readFile(path, 'utf8'), dialog].join('\n'),
+        loader: 'text',
+      }))
+    },
+  }],
 })
-for (const f of ['manifest.json', 'src/content.css', 'src/options.html', 'src/options.css']) {
+const optionsInputs = Object.keys(bundle.metafile.outputs[dir + '/options.js'].inputs)
+if (optionsInputs.some(path => path.includes('fflate/') || path.endsWith('/backup-format.ts')))
+  throw new Error('设置页不应加载 ZIP 打包代码')
+for (const f of ['manifest.json', 'src/options.html']) {
   await copyFile(f, dir + '/' + f.split('/').pop())
+}
+for (const file of ['content.css', 'options.css']) {
+  const css = await readFile('src/' + file, 'utf8')
+  const parts = file === 'options.css' ? [tokens, css, dialog] : [tokens, css]
+  await writeFile(dir + '/' + file, parts.join('\n'))
 }
 await writeFile(
   dir + '/offscreen.html',

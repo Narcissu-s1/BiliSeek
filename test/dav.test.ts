@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { syncDav } from '../src/archive.ts'
+import { testDav } from '../src/dav.ts'
 import type { Snapshot, Video } from '../src/types.ts'
 
 const model = 'a'.repeat(64)
@@ -42,8 +43,14 @@ test('本地 HTTP WebDAV 双设备增量、离线更改、删除冲突、重新�
   let rejectBatch = false
   const server = createServer(async (req, res) => {
     const name = req.url!.split('/').at(-1)!
-    assert.match(req.url!, /^\/backup\/BiliSeek-36\//)
     assert.equal(req.headers.authorization, 'Basic ' + Buffer.from('甲:密钥').toString('base64'))
+    if (req.url === '/backup/') {
+      assert.equal(req.method, 'PROPFIND')
+      assert.equal(req.headers.depth, '0')
+      res.writeHead(207).end('<d:multistatus xmlns:d="DAV:"><d:collection/></d:multistatus>')
+      return
+    }
+    assert.match(req.url!, /^\/backup\/BiliSeek-36\//)
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk)
     if (req.method === 'MKCOL') res.writeHead(files.size ? 405 : 201).end()
@@ -73,7 +80,12 @@ test('本地 HTTP WebDAV 双设备增量、离线更改、删除冲突、重新�
     username: '甲',
     password: '密钥',
   }
-  const a = await syncDav(fixture('BV1'), config, 'A')
+  await testDav(config)
+  assert.equal(files.size, 0)
+  const progress: number[] = []
+  const a = await syncDav(fixture('BV1'), config, 'A', undefined, (done, total) => progress.push(done / total))
+  assert.equal(progress[0], 0)
+  assert.equal(progress.at(-1), 1)
   const b = await syncDav(fixture('BV2'), config, 'B')
   assert.equal(b.videos.length, 2)
   assert.equal(b.vectors[model].size, 2)

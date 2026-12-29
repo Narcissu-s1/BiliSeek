@@ -1,0 +1,24 @@
+:host,
+#biliseek-launch,
+html#biliseek-options {
+  --bs-brand: #00768b;
+  --bs-brand-hover: #07657a;
+  --bs-on-brand: #fff;
+  --bs-highlight: #cf3869;
+  --bs-danger: #c83e52;
+  --bs-danger-hover: #ad3144;
+  --bs-on-danger: #fff;
+  --bs-focus: #0e8ea8;
+}
+:host([data-biliseek-theme='dark']),
+#biliseek-launch[data-biliseek-theme='dark'],
+html#biliseek-options[data-biliseek-theme='dark'] {
+  --bs-brand: #4ec6dd;
+  --bs-brand-hover: #6ad3e6;
+  --bs-on-brand: #071e24;
+  --bs-highlight: #ff89ae;
+  --bs-danger: #f07686;
+  --bs-danger-hover: #f5929f;
+  --bs-on-danger: #24080c;
+  --bs-focus: #6ad3e6;
+}

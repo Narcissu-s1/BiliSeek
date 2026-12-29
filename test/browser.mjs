@@ -64,6 +64,7 @@ function installFixtures() {
   })
   function row(id, title, desc = '', invalid = false) {
     return {
+      id,
       bvid: 'BV' + String(id).padStart(10, '0'),
       title,
       intro: desc,
@@ -78,7 +79,7 @@ function installFixtures() {
   const main = [
     row(1, '声呐教程', intro),
     row(2, '规划教程', '路径求解'),
-    row(3, '下架前的原始标题'),
+    row(3, '下架前的原始标题', '归档的历史介绍'),
     row(4, '即将取消收藏'),
     ...Array.from({ length: 30 }, (_, i) => row(i + 5, '绘画教程 ' + i)),
   ]
@@ -87,6 +88,7 @@ function installFixtures() {
     if (url.href === 'https://model.invalid/v1/embeddings') {
       const { input, model } = JSON.parse(options.body)
       state.calls.push({ input, model })
+      if (state.holdModel) await new Promise((resolve) => { globalThis.resumeModel = resolve })
       if (state.failApi) return new Response(null, { status: 401 })
       const data = input.map((s, index) => ({
         index,
@@ -104,6 +106,10 @@ function installFixtures() {
     const id = Number(url.searchParams.get('media_id'))
     switch (url.pathname) {
       case '/x/web-interface/nav':
+        if (state.holdNav) {
+          globalThis.navStarted()
+          await globalThis.navGate
+        }
         return ok({ isLogin: !!state.uid, mid: state.uid })
       case '/x/v3/fav/folder/created/list-all':
         return ok({
@@ -116,7 +122,7 @@ function installFixtures() {
         })
       case '/x/v3/fav/resource/ids':
         state.idLists++
-        return ok(folders[id].map(({ type, bvid }) => ({ type, bvid })))
+        return ok(folders[id].map(({ id, type, bvid }) => ({ id, type, bvid })))
       case '/x/v3/fav/resource/list': {
         state.contentPages++
         const size = Math.min(20, Number(url.searchParams.get('ps')))
@@ -261,11 +267,36 @@ try {
   await settings.waitForSelector('#library')
   assert.equal((await state()).calls.length, 0)
   console.log('检索指南入口、示例、语法解析、复制与返回设置通过，未调用向量模型')
+  const page = await ctx.newPage()
+  await page.route('**/*', (route) =>
+    route.request().resourceType() === 'document'
+      ? route.fulfill({ contentType: 'text/html', body: favHeader })
+      : route.abort()
+  )
+  await page.goto('https://space.bilibili.com/' + uid + '/favlist?fid=11')
+  await page.click('#biliseek-launch')
+  await page.waitForSelector('#biliseek-sync')
+  assert.equal(await page.inputValue('#biliseek-mode'), 'keyword')
+  assert.ok(await page.isDisabled('#biliseek-range'))
+  await settings.click('nav a[href="#models"]')
+  await page.click('#biliseek-sync')
+  await settings.waitForSelector('#library')
+  await page.click('#biliseek-close')
+  assert.ok(await settings.isDisabled('#build'))
+  assert.deepEqual(await settings.locator('.library-primary button.primary').evaluateAll(nodes => nodes.map(n => n.id)), ['read'])
   await settings.click('#read')
   await settings.waitForFunction(() => document.querySelectorAll('#folders input:checked').length === 2)
+  assert.deepEqual(await settings.locator('.library-primary button.primary').evaluateAll(nodes => nodes.map(n => n.id)), ['sync'])
   assert.equal(await settings.textContent('#selection'), '已选 2 / 2')
   await settings.click('#none')
   assert.equal(await settings.textContent('#selection'), '已选 0 / 2')
+  for (const dismiss of ['Escape', 'button']) {
+    await settings.click('#sync')
+    await settings.waitForSelector('#alert.error')
+    if (dismiss === 'Escape') await settings.keyboard.press('Escape')
+    else await settings.click('#dismissAlert')
+    assert.ok(await settings.isHidden('#alert'))
+  }
   await settings.locator('#folders input').first().press('Space')
   assert.equal(await settings.textContent('#selection'), '已选 1 / 2')
   await settings.click('#all')
@@ -275,9 +306,9 @@ try {
   const status = await send({ type: 'status' })
   assert.equal(status.count, 34)
   assert.equal(status.ready, 0)
-  assert.equal(status.estimate.inputs, 36)
+  assert.equal(status.estimate.inputs, 37)
   assert.equal(await settings.textContent('#coverageText'), '0%')
-  assert.equal(await settings.textContent('#inputCount'), '36 段')
+  assert.equal(await settings.textContent('#inputCount'), '37 段')
   assert.equal((await state()).views, 1)
   assert.equal((await search('"阵列定位预处理"')).total, 1)
   assert.equal((await search('排除作者')).total, 0)
@@ -285,8 +316,101 @@ try {
   assert.equal((await search('教程', { folders: ['22'] })).total, 1)
   assert.equal((await state()).calls.length, 0)
   console.log('同步、跨夹去重、详情补全与纯关键词通过')
-  settings.once('dialog', (dialog) => dialog.accept())
-  await settings.click('#build')
+  // 使用未保存的表单测试连接，验证输入内容、请求次数和权限范围。
+  await settings.evaluate(() => {
+    window.probes = []
+    chrome.permissions.request = async ({ origins }) => origins.every(origin => origin === 'https://model.invalid/*')
+    window.fetch = async (url, options) => {
+      window.probes.push([url, options.method, options.body ? JSON.parse(options.body).input : options.headers.get('Depth')])
+      if (options.method === 'PROPFIND')
+        return new Response('<d:multistatus xmlns:d="DAV:"><d:collection/></d:multistatus>', { status: 207 })
+      return Response.json({ data: [{ index: 0, embedding: [1, 2, 3] }] })
+    }
+  })
+  await settings.click('nav a[href="#models"]')
+  await settings.click('#showKey')
+  assert.equal(await settings.getAttribute('#key', 'type'), 'text')
+  await settings.fill('#model', 'renamed')
+  await settings.click('#new')
+  await settings.waitForSelector('dialog[open]')
+  const previousLabel = await settings.getAttribute('dialog[open]', 'aria-labelledby')
+  await settings.keyboard.press('Escape')
+  await settings.waitForSelector('dialog', { state: 'detached' })
+  assert.equal(await settings.inputValue('#model'), 'renamed')
+  await settings.click('#testProfile')
+  await settings.locator('#profileStatus').filter({ hasText: '3 维' }).waitFor()
+  assert.equal((await send({ type: 'info' })).model, 'demo')
+  for (const name of ['renamed', 'demo']) {
+    await settings.fill('#model', name)
+    await settings.press('#model', 'Enter')
+    await settings.locator('#profileStatus').filter({ hasText: '已保存' }).waitFor()
+    assert.equal(await settings.locator('#profiles option').count(), 2)
+    assert.equal((await send({ type: 'info' })).model, name)
+  }
+  await settings.click('nav a[href="#remote"]')
+  await settings.fill('#davUrl', 'https://model.invalid/webdav')
+  await settings.click('#testDav')
+  await settings.locator('#davStatus').filter({ hasText: '连接成功' }).waitFor()
+  assert.deepEqual(await settings.evaluate(() => window.probes), [
+    ['https://model.invalid/v1/embeddings', 'POST', ['测试']],
+    ['https://model.invalid/webdav/', 'PROPFIND', '0'],
+  ])
+  await settings.fill('#davUrl', '')
+  await settings.click('nav a[href="#backup"]')
+  await settings.check('#autoBackup')
+  await settings.waitForSelector('#backupForm[data-dirty] .dirty-note')
+  await settings.uncheck('#autoBackup')
+  assert.equal(await settings.locator('form[data-dirty]').count(), 0)
+  await settings.click('nav a[href="#library"]')
+  console.log('模型配置覆盖、脏表单保护、按回车保存及两类连接测试通过')
+  await change({ holdModel: true })
+  // 挂起状态请求，确保两次点击均在确认框出现前发生。
+  const checks = await settings.evaluate(async () => {
+    const send = chrome.runtime.sendMessage
+    const { promise, resolve } = Promise.withResolvers()
+    let calls = 0
+    chrome.runtime.sendMessage = async (request) => {
+      if (request.type === 'status') {
+        calls++
+        await promise
+      }
+      return send.call(chrome.runtime, request)
+    }
+    const button = document.querySelector('#build')
+    button.click()
+    button.click()
+    await Promise.resolve()
+    chrome.runtime.sendMessage = send
+    resolve()
+    return { calls, disabled: button.disabled }
+  })
+  assert.deepEqual(checks, { calls: 1, disabled: true })
+  await settings.waitForSelector('dialog[open]')
+  await settings.evaluate(() => document.querySelector('#remove').click())
+  assert.equal(await settings.locator('dialog[open]').count(), 1)
+  assert.notEqual(await settings.getAttribute('dialog[open]', 'aria-labelledby'), previousLabel)
+  for (const attr of ['aria-labelledby', 'aria-describedby']) {
+    const id = await settings.getAttribute('dialog[open]', attr)
+    assert.equal(await settings.locator('#' + id).count(), 1)
+  }
+  assert.equal(await settings.evaluate(() => document.activeElement.textContent), '取消')
+  await settings.click('dialog[open] .biliseek-confirm')
+  await settings.click('nav a[href="#backup"]')
+  await settings.waitForSelector('#taskBar progress[value]')
+  assert.ok(await settings.isHidden('#alert'))
+  if (process.env.CAPTURE_DIR) {
+    await settings.setViewportSize({ width: 390, height: 844 })
+    await settings.emulateMedia({ colorScheme: 'dark' })
+    await settings.screenshot({ path: join(process.env.CAPTURE_DIR, 'progress.png') })
+    assert.ok(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await settings.setViewportSize({ width: 1280, height: 720 })
+    await settings.emulateMedia({ colorScheme: 'light' })
+  }
+  for (const id of ['read', 'all', 'none', 'backupNow']) assert.ok(await settings.isDisabled('#' + id))
+  await settings.waitForSelector('#pause')
+  await change({ holdModel: false })
+  await worker.evaluate(() => globalThis.resumeModel?.())
+  await settings.click('nav a[href="#library"]')
   await settings.locator('#ready').filter({ hasText: '34' }).waitFor({ timeout: 20000 })
   assert.equal(await settings.textContent('#coverageText'), '100%')
   assert.equal(await settings.locator('#coverage').evaluate((bar) => bar.position), 1)
@@ -310,7 +434,7 @@ try {
   assert.ok(verified.verify > verified.full)
   console.log('两个同步按钮通过，增量逐夹核对编号，无变化时零分页，已有向量保留')
   const inputs = (await state()).calls.flatMap((c) => c.input)
-  assert.equal(inputs.length, 36)
+  assert.equal(inputs.length, 37)
   assert.ok(!inputs.some((s) => /排除作者|排除夹名|BV0000/.test(s)))
   const query = '水下声音定位'
   assert.equal((await search(query, { mode: 'semantic' })).hits[0].video.title, '声呐教程')
@@ -320,6 +444,7 @@ try {
   assert.equal(cached.hits[0].scores['最终排名'], 1)
   await change({ failApi: true })
   const fallback = await search('规划', { mode: 'semantic' })
+  assert.equal(fallback.semanticUsed, false)
   assert.match(fallback.notice, /关键词/)
   assert.equal(fallback.hits[0].video.title, '规划教程')
   await change({ failApi: false })
@@ -334,6 +459,10 @@ try {
     config: { ...config, profiles: [profile, other], selected: otherId, active: model },
   })
   assert.equal((await send({ type: 'info' })).model, 'demo')
+  await settings.reload()
+  await settings.locator('#activeModel').filter({ hasText: 'demo' }).waitFor()
+  assert.match(await settings.textContent('#modelName'), /other/)
+  assert.equal(await settings.textContent('#coverageText'), '100%')
   assert.equal((await send({ type: 'run', action: 'build', model: otherId })).state, 'done')
   assert.equal((await send({ type: 'info' })).model, 'other')
   const afterSwitch = (await state()).calls.length
@@ -344,38 +473,125 @@ try {
   await search(query, { mode: 'semantic' })
   assert.equal((await state()).calls.length, afterSwitch + 1)
   console.log('同维度双模型切换、缓存隔离和原有索引复用通过')
-  const page = await ctx.newPage()
-  await page.route('**/*', (route) =>
-    route.request().resourceType() === 'document'
-      ? route.fulfill({ contentType: 'text/html', body: favHeader })
-      : route.abort()
-  )
-  await page.goto('https://space.bilibili.com/' + uid + '/favlist?fid=11')
+  await page.mouse.move(0, 0)
+  await page.reload()
+  await page.waitForSelector('#biliseek-launch')
   await page.evaluate(() => {
     window.siteInputCount = 0
     document.querySelector('input').addEventListener('input', () => window.siteInputCount++)
   })
+  await worker.evaluate(() => {
+    globalThis.fixture.holdNav = true
+    globalThis.navGate = new Promise(resolve => { globalThis.resumeNav = resolve })
+    globalThis.warming = new Promise(resolve => { globalThis.navStarted = resolve })
+  })
+  await page.hover('#biliseek-launch')
+  await worker.evaluate(() => Promise.race([
+    globalThis.warming,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('悬停未预热')), 5000)),
+  ]))
   await page.click('#biliseek-launch')
-  // 等待账号校验和输入框接管完成，避免把测试词当作原生输入框的初始值。
-  await page.waitForSelector('#biliseek-panel')
   const input = page.locator('input.fav-list-header-filter__search')
+  await page.keyboard.insertText('教程')
+  assert.equal(await input.inputValue(), '教程')
+  assert.equal(await page.evaluate(() => window.siteInputCount), 0)
+  assert.equal(await page.getAttribute('#biliseek-panel', 'aria-busy'), 'true')
+  await worker.evaluate(() => {
+    globalThis.fixture.holdNav = false
+    globalThis.resumeNav()
+  })
+  await page.waitForSelector('#biliseek-panel[aria-busy="false"]')
+  assert.equal(await page.inputValue('#biliseek-mode'), 'mixed')
+  await page.waitForSelector('.biliseek-card mark')
+  assert.equal(await input.inputValue(), '教程')
+  await input.fill('')
+  await page.addStyleTag({ content: '#biliseek-panel button, .biliseek-card, dialog.biliseek-dialog { display:none !important }' })
+  assert.equal(await page.evaluate(() => document.querySelector('#biliseek-panel').shadowRoot.mode), 'open')
+  assert.equal(await page.evaluate(() => document.querySelector('#biliseek-mode')), null)
+  for (const [color, theme] of [['#18191c', 'dark'], ['#fff', 'light']]) {
+    await page.evaluate(color => document.documentElement.style.setProperty('--bg1', color), color)
+    await page.waitForSelector('#biliseek-panel[data-biliseek-theme="' + theme + '"]')
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
+  const style = await page.addStyleTag({ content: ':root { --bg1: rgba(10, 20, 30, .8) !important }' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="dark"]')
+  await style.evaluate(node => { node.firstChild.data = ':root { --bg1: rgba(0, 0, 0, 0) !important }' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="light"]')
+  await page.route('**/theme.css', route => route.fulfill({
+    contentType: 'text/css', body: ':root { --bg1: #222 !important }',
+  }))
+  const link = await page.addStyleTag({ url: 'https://space.bilibili.com/theme.css' })
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="dark"]')
+  await link.evaluate(node => node.remove())
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="light"]')
+  await style.evaluate(node => node.remove())
+  await page.click('#biliseek-scope')
+  await page.waitForSelector('#biliseek-folders:popover-open')
+  const focused = () => page.locator('#biliseek-folders input:focus').inputValue()
+  assert.equal(await focused(), '')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await focused(), '11')
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await focused(), '')
+  assert.ok(await page.locator('#biliseek-folders').evaluate(node =>
+    node.getBoundingClientRect().right <= document.documentElement.clientWidth - 7))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#biliseek-folders', { state: 'hidden' })
+  await page.waitForSelector('#biliseek-scope:focus')
   const beforeTyping = (await state()).calls.length
   await input.fill('教程')
   await page.waitForSelector('.biliseek-card mark')
   if (process.env.CAPTURE_DIR) await page.screenshot({ path: join(process.env.CAPTURE_DIR, 'results.png') })
   assert.equal(await page.locator('.biliseek-card').count(), 30)
+  assert.match(await page.textContent('#biliseek-more'), /30\s*\/\s*32/)
+  assert.ok(await page.isDisabled('#biliseek-range'))
   assert.equal(await page.locator('.items').isVisible(), false)
   assert.equal((await state()).calls.length, beforeTyping)
   await page.click('#biliseek-more')
-  await page.waitForFunction(() => document.querySelectorAll('.biliseek-card').length === 32)
+  await page.locator('.biliseek-card').nth(31).waitFor()
+  await change({ holdModel: true })
   await input.press('Enter')
-  await page.waitForSelector('.biliseek-scores')
+  await page.waitForSelector('#biliseek-results[aria-busy="true"] .biliseek-card')
+  assert.equal(await page.locator('.biliseek-card').count(), 32)
+  await page.waitForSelector('#biliseek-batch:disabled')
+  await change({ holdModel: false })
+  await worker.evaluate(() => globalThis.resumeModel?.())
+  await page.waitForSelector('#biliseek-results[aria-busy="false"] .biliseek-scores')
+  assert.ok(await page.isEnabled('#biliseek-range'))
   assert.equal((await state()).calls.length, beforeTyping + 1)
   await page.selectOption('#biliseek-mode', 'semantic')
   await input.fill(query)
   await input.press('Enter')
-  await page.waitForSelector('.biliseek-title')
+  await page.waitForSelector('#biliseek-results[aria-busy="false"] .biliseek-title')
   assert.equal(await page.locator('.biliseek-title').first().textContent(), '声呐教程')
+  for (const mode of ['semantic', 'mixed']) {
+    await page.selectOption('#biliseek-mode', mode)
+    const query = mode === 'mixed' ? '规划教程' : '绘画 教程'
+    const before = (await state()).calls.length
+    await change({ failApi: true })
+    await input.fill(query)
+    await input.press('Enter')
+    await page.locator('#biliseek-notice').filter({ hasText: '401' }).waitFor()
+    assert.match(await page.textContent('#biliseek-notice'), /秒后按回车重试/)
+    assert.ok(await page.isDisabled('#biliseek-range'))
+    await page.dispatchEvent('#biliseek-range', 'input')
+    assert.equal(await page.getAttribute('#biliseek-results', 'aria-busy'), 'false')
+    if (mode === 'semantic') {
+      await page.click('#biliseek-more')
+      await page.locator('.biliseek-card').nth(31).waitFor()
+    }
+    assert.equal((await state()).calls.length, before + 1)
+    await change({ failApi: false })
+    await input.press('Enter')
+    await page.waitForSelector('#biliseek-results[aria-busy="false"] .biliseek-card')
+    assert.equal((await state()).calls.length, before + 1)
+    assert.ok(await page.isDisabled('#biliseek-range'))
+    await send({ type: 'save', config: { ...config, active: model, confirmed: [model] } })
+    await input.press('Enter')
+    await page.waitForSelector('#biliseek-range:enabled')
+    assert.equal((await state()).calls.length, before + 2)
+  }
+  console.log('连续点击仅一次状态查询、单层弹窗、动态样式表、降级停用滑块与回车重试通过')
   await page.click('#biliseek-close')
   assert.equal(await input.inputValue(), '')
   assert.equal(await page.locator('.items').isVisible(), true)
@@ -395,6 +611,82 @@ try {
   assert.equal((await search('下架前', { status: 'invalid' })).total, 1)
   assert.equal((await search('即将取消', { status: 'trash' })).total, 1)
   assert.equal((await search('即将取消')).total, 0)
+  await input.fill('')
+  await page.click('#biliseek-launch')
+  await page.selectOption('#biliseek-status', 'invalid')
+  await page.click('.biliseek-history summary')
+  assert.match(await page.innerText('.biliseek-history'), /归档的历史介绍/)
+  await page.selectOption('#biliseek-status', 'trash')
+  await page.locator('.biliseek-title').filter({ hasText: '即将取消' }).waitFor()
+  await page.click('.biliseek-history summary')
+  assert.match(await page.innerText('.biliseek-history'), /排除夹名11/)
+  await page.click('#biliseek-close')
+  const deleted = []
+  await settings.click('#cleanPreview')
+  await settings.waitForSelector('#cleanExecute')
+  const report = await settings.textContent('#cleanReport')
+  const deletion = Promise.withResolvers()
+  await ctx.addCookies(['DedeUserID', 'bili_jct'].map(name => ({
+    name, value: name === 'DedeUserID' ? uid : 'test', domain: '.bilibili.com', path: '/', secure: true,
+  })))
+  await page.route('https://api.bilibili.com/x/v3/fav/resource/batch-del', async route => {
+    const form = new URLSearchParams(route.request().postData())
+    deleted.push([form.get('media_id'), form.get('resources')])
+    await deletion.promise
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': 'https://space.bilibili.com', 'access-control-allow-credentials': 'true' },
+      json: { code: deleted.length === 1 ? 0 : -412 },
+    })
+  })
+  await page.click('#biliseek-launch')
+  await input.fill('声呐')
+  await page.click('#biliseek-batch')
+  await page.check('#biliseek-all')
+  assert.match(await page.innerText('.biliseek-membership'), /排除夹名11、排除夹名22/)
+  await page.evaluate(() => document.documentElement.style.setProperty('--bg1', '#18191c'))
+  await page.waitForSelector('#biliseek-panel[data-biliseek-theme="dark"]')
+  await page.click('#biliseek-delete')
+  assert.match(await page.innerText('dialog[open]'), /声呐教程/)
+  assert.equal(await page.evaluate(() => document.querySelector('#biliseek-panel').shadowRoot.activeElement.textContent), '取消')
+  assert.equal(await page.evaluate(() => document.querySelector('dialog.biliseek-dialog')), null)
+  const danger = page.locator('dialog[open] .biliseek-danger')
+  const background = () => danger.evaluate(node => getComputedStyle(node).backgroundColor)
+  const normal = await background()
+  await danger.hover()
+  assert.notEqual(await background(), normal)
+  if (process.env.CAPTURE_DIR) await page.screenshot({ path: join(process.env.CAPTURE_DIR, 'delete.png') })
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('dialog', { state: 'detached' })
+  assert.deepEqual(deleted, [])
+  await page.click('#biliseek-delete')
+  await page.click('dialog[open] .biliseek-confirm')
+  try {
+    await settings.locator('#taskMessage').filter({ hasText: '取消收藏' }).waitFor()
+    assert.equal((await send({ type: 'cleanProgress' })).kind, 'delete')
+    assert.ok(await settings.isDisabled('#cleanExecute'))
+    assert.equal(await settings.textContent('#cleanReport'), report)
+  } finally {
+    deletion.resolve()
+  }
+  await page.locator('#biliseek-feedback').filter({ hasText: '已停止' }).waitFor()
+  await settings.waitForSelector('#cleanExecute:enabled')
+  assert.equal(await settings.textContent('#cleanReport'), report)
+  await settings.click('#cleanCancel')
+  assert.deepEqual(deleted, [['11', '1:2'], ['22', '1:2']])
+  assert.equal(await page.locator('.biliseek-card').count(), 1)
+  assert.equal(await page.textContent('.biliseek-membership'), '排除夹名22')
+  await page.click('#biliseek-close')
+  console.log('历史简介、回收站原夹名、批量删除取消和部分失败保留正确归属通过')
+  await input.evaluate(node => { node.disabled = true })
+  await page.waitForSelector('#biliseek-launch.biliseek-fixed')
+  await input.evaluate(node => {
+    const replacement = node.cloneNode()
+    replacement.disabled = false
+    replacement.addEventListener('input', () => window.siteInputCount++)
+    node.replaceWith(replacement)
+  })
+  await page.waitForSelector('.fav-list-header #biliseek-launch')
+  assert.equal(await page.locator('#biliseek-launch').count(), 1)
   const cdp = await ctx.newCDPSession(settings)
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'default' })
   await settings.click('nav a[href="#backup"]')
@@ -452,7 +744,7 @@ try {
   await input.fill('原生查询')
   const nativeEvents = await page.evaluate(() => window.siteInputCount)
   await page.click('#biliseek-launch')
-  await page.waitForSelector('#biliseek-panel')
+  await page.waitForSelector('#biliseek-panel[aria-busy="false"]')
   await input.fill('重载前的增强查询')
   await page.waitForSelector('.fav-list-main.biliseek-showing')
   assert.equal(await page.locator('.items').isVisible(), false)
